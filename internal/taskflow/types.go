@@ -12,16 +12,17 @@ import (
 )
 
 type TaskInput struct {
-	Synthetic     bool               `json:"synthetic"`
-	Engine        string             `json:"engine,omitempty"`
-	Scheme        string             `json:"scheme,omitempty"`
-	InputPath     string             `json:"inputPath,omitempty"`
-	InputKind     string             `json:"inputKind,omitempty"`
-	AssetID       string             `json:"assetId,omitempty"`
-	PortProbe     portprobe.Config   `json:"portProbe,omitempty"`
-	CustomRuleIDs []string           `json:"customRuleIds,omitempty"`
-	Targets       []string           `json:"targets"`
-	TimeWindows   []scheduler.Window `json:"timeWindows"`
+	Synthetic        bool               `json:"synthetic"`
+	SyntheticProfile string             `json:"syntheticProfile,omitempty"`
+	Engine           string             `json:"engine,omitempty"`
+	Scheme           string             `json:"scheme,omitempty"`
+	InputPath        string             `json:"inputPath,omitempty"`
+	InputKind        string             `json:"inputKind,omitempty"`
+	AssetID          string             `json:"assetId,omitempty"`
+	PortProbe        portprobe.Config   `json:"portProbe,omitempty"`
+	CustomRuleIDs    []string           `json:"customRuleIds,omitempty"`
+	Targets          []string           `json:"targets"`
+	TimeWindows      []scheduler.Window `json:"timeWindows"`
 }
 
 type Schedule struct {
@@ -48,6 +49,8 @@ type ScheduleRun struct {
 }
 
 const SyntheticTitle = "模拟发现项：任务链路已完成（未执行真实扫描）"
+
+const SyntheticProfileDemo = "demo"
 
 const (
 	NodeStatusWaitingForRules  = "WAITING_FOR_RULES"

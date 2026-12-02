@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -748,11 +750,6 @@ func (s *RuntimeStore) CompleteRuntimeTask(ctx context.Context, report taskflow.
 		}
 	}
 	now := time.Now().UTC()
-	finding := taskflow.Finding{
-		ID: "finding-" + task.ID, TaskID: task.ID, Fingerprint: "synthetic-" + task.ID,
-		Severity: "INFO", Title: taskflow.SyntheticTitle, Engine: "synthetic", TemplateOrCVE: "framework-check",
-		Target: report.Target, Status: "OPEN", FirstSeen: now, LastSeen: now, Synthetic: true,
-	}
 	var rawDetails string
 	if err := tx.QueryRowContext(ctx, "SELECT details FROM scan_tasks WHERE id=?", task.ID).Scan(&rawDetails); err != nil {
 		return err
@@ -761,24 +758,22 @@ func (s *RuntimeStore) CompleteRuntimeTask(ctx context.Context, report taskflow.
 	if err := json.Unmarshal([]byte(rawDetails), &detail); err != nil {
 		return err
 	}
-	owner := detail.Owners[report.Target]
-	finding.BusinessGroup = owner.Group
-	finding.Owner = owner.Owner
-	finding = findings.Upgrade(finding)
-	assetID, _, ownerErr := resolveOwner(ctx, tx, finding.Target)
-	if ownerErr != nil {
-		return ownerErr
-	}
-	finding.AssetID = assetID
-	data, err := json.Marshal(finding)
-	if err != nil {
-		return fmt.Errorf("encode finding: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO security_findings(id,task_id,data) VALUES (?,?,?)`, finding.ID, task.ID, string(data)); err != nil {
-		return fmt.Errorf("save finding: %w", err)
-	}
-	if err := observation(ctx, tx, finding); err != nil {
-		return err
+	for _, finding := range syntheticFindings(task, detail, report.Target, now) {
+		assetID, _, ownerErr := resolveOwner(ctx, tx, finding.Target)
+		if ownerErr != nil {
+			return ownerErr
+		}
+		finding.AssetID = assetID
+		data, err := json.Marshal(finding)
+		if err != nil {
+			return fmt.Errorf("encode finding: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO security_findings(id,task_id,data) VALUES (?,?,?)`, finding.ID, task.ID, string(data)); err != nil {
+			return fmt.Errorf("save finding: %w", err)
+		}
+		if err := observation(ctx, tx, finding); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE scan_tasks SET status='COMPLETED',finished_at=? WHERE id=?`, now.Format(time.RFC3339Nano), task.ID); err != nil {
 		return fmt.Errorf("complete task: %w", err)
@@ -787,6 +782,70 @@ func (s *RuntimeStore) CompleteRuntimeTask(ctx context.Context, report taskflow.
 		return fmt.Errorf("commit task result: %w", err)
 	}
 	return nil
+}
+
+type syntheticDemoSpec struct {
+	id, title, riskType, detectMethod, confidence, category, component string
+	packageName, installedVersion, fixedVersion, matchedPath           string
+	impact, solution, evidence                                         string
+	cvss                                                               float64
+}
+
+func syntheticFindings(task taskflow.Task, detail taskDetails, target string, now time.Time) []taskflow.Finding {
+	owner := detail.Owners[target]
+	if detail.Input.SyntheticProfile != taskflow.SyntheticProfileDemo {
+		finding := findings.Upgrade(taskflow.Finding{
+			ID: "finding-" + task.ID, TaskID: task.ID, Fingerprint: "synthetic-" + task.ID,
+			Severity: "INFO", Title: taskflow.SyntheticTitle, Engine: "synthetic", TemplateOrCVE: "framework-check",
+			Target: target, Status: "OPEN", FirstSeen: now, LastSeen: now, Synthetic: true,
+			BusinessGroup: owner.Group, Owner: owner.Owner, VerifiedInRun: true,
+		})
+		return []taskflow.Finding{finding}
+	}
+
+	specs := []syntheticDemoSpec{
+		{
+			id: "DEMO-WEB-001", title: "【模拟】管理端点未授权暴露", riskType: "web", detectMethod: "configuration", confidence: "high", category: "未授权访问", component: "Demo HTTP Service", matchedPath: "/admin", cvss: 8.1,
+			impact: "演示数据：用于展示高风险 Web 配置问题的呈现方式。", solution: "演示数据：收敛管理端点访问范围并补充认证。", evidence: "演示证据：仅用于界面演示，不来自任何目标响应。",
+		},
+		{
+			id: "DEMO-SYS-001", title: "【模拟】系统组件存在已知版本风险", riskType: "system", detectMethod: "version", confidence: "medium", category: "软件版本漏洞", component: "demo-middleware 1.2.0", packageName: "demo-middleware", installedVersion: "1.2.0", fixedVersion: "1.2.3", cvss: 7.5,
+			impact: "演示数据：用于展示系统包版本匹配结果。", solution: "演示数据：升级到修复版本并重新扫描。", evidence: "演示证据：模拟版本匹配，不代表服务器实际安装了该组件。",
+		},
+		{
+			id: "DEMO-DEP-001", title: "【模拟】应用依赖版本过低", riskType: "system", detectMethod: "version", confidence: "medium", category: "软件版本漏洞", component: "demo-library 2.4.0", packageName: "demo-library", installedVersion: "2.4.0", fixedVersion: "2.4.3", cvss: 5.6,
+			impact: "演示数据：用于展示应用依赖漏洞的组件、版本和修复版本。", solution: "演示数据：更新依赖锁文件并重新构建应用。", evidence: "演示证据：模拟依赖匹配，不代表项目真实依赖。",
+		},
+		{
+			id: "DEMO-WEB-002", title: "【模拟】缺少安全响应头", riskType: "web", detectMethod: "configuration", confidence: "high", category: "安全响应头", component: "Demo HTTP Service", matchedPath: "/", cvss: 3.7,
+			impact: "演示数据：用于展示低风险 Web 基线问题。", solution: "演示数据：按平台基线补充安全响应头。", evidence: "演示证据：仅用于界面演示，不来自任何目标响应。",
+		},
+	}
+	result := make([]taskflow.Finding, 0, len(specs))
+	for _, spec := range specs {
+		score := spec.cvss
+		detection := findings.Normalize(taskflow.Detection{
+			Engine: "synthetic", TemplateID: spec.id, Target: target, Title: spec.title, Severity: "INFO",
+			RiskType: spec.riskType, DetectMethod: spec.detectMethod, Confidence: spec.confidence,
+			CVSSScore: &score, VulnCategory: spec.category, Component: spec.component, Port: 8080,
+			Package: spec.packageName, InstalledVersion: spec.installedVersion, FixedVersion: spec.fixedVersion,
+			MatchedPath: spec.matchedPath, Impact: spec.impact, Solution: spec.solution, Evidence: spec.evidence,
+		})
+		stable := sha256.Sum256([]byte(task.ID + "\x00" + target + "\x00" + spec.id))
+		fingerprint := hex.EncodeToString(stable[:])
+		result = append(result, taskflow.Finding{
+			ID: "finding-" + fingerprint, TaskID: task.ID, Fingerprint: fingerprint,
+			Severity: detection.Severity, Title: detection.Title, Engine: "synthetic", TemplateOrCVE: spec.id,
+			Target: target, Status: "OPEN", FirstSeen: now, LastSeen: now, Synthetic: true,
+			BusinessGroup: owner.Group, Owner: owner.Owner, VerifiedInRun: true,
+			MatchedPath: spec.matchedPath, Package: spec.packageName, InstalledVersion: spec.installedVersion,
+			FixedVersion: spec.fixedVersion, Description: "演示数据：该发现项由模拟任务生成，不代表真实目标存在漏洞。",
+			RiskType: detection.RiskType, DetectMethod: detection.DetectMethod, Confidence: detection.Confidence,
+			CVSSScore: detection.CVSSScore, VulnCategory: detection.VulnCategory, Impact: spec.impact,
+			Solution: spec.solution, Evidence: spec.evidence, Port: detection.Port, Component: spec.component,
+		})
+	}
+	return result
 }
 
 func (s *RuntimeStore) ListRuntimeFindings(ctx context.Context) ([]taskflow.Finding, error) {

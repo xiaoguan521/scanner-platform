@@ -127,6 +127,34 @@ func TestLocalTargetsSchedulesAndCancellation(t *testing.T) {
 	}
 }
 
+func TestSyntheticTaskWithoutTargetUsesDisplayOnlyTarget(t *testing.T) {
+	store, actor := localFixture(t)
+	ctx := context.Background()
+	task, err := store.CreateLocalTask(ctx, taskflow.TaskInput{Synthetic: true, SyntheticProfile: taskflow.SyntheticProfileDemo}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.Chunks) != 1 || len(task.Chunks[0].Targets) != 1 || task.Chunks[0].Targets[0] != syntheticDemoTarget {
+		t.Fatalf("synthetic display target=%+v", task.Chunks)
+	}
+	claimed, err := store.ClaimRuntimeTask(ctx, "demo-worker")
+	if err != nil || claimed == nil {
+		t.Fatalf("synthetic task was not claimable: task=%+v err=%v", claimed, err)
+	}
+	if err := store.CompleteRuntimeTask(ctx, taskflow.Report{TaskID: task.ID, WorkerID: "demo-worker", Target: syntheticDemoTarget, Title: taskflow.SyntheticTitle}); err != nil {
+		t.Fatal(err)
+	}
+	findings, err := store.ListRuntimeFindings(ctx)
+	if err != nil || len(findings) != 4 {
+		t.Fatalf("synthetic finding count=%d err=%v", len(findings), err)
+	}
+	for _, finding := range findings {
+		if finding.Target != syntheticDemoTarget || finding.BusinessGroup != "演示环境" || finding.Owner != "模拟任务" || !finding.Synthetic || finding.Engine != "synthetic" {
+			t.Fatalf("synthetic finding metadata=%+v", finding)
+		}
+	}
+}
+
 func TestManualPauseAndResumeIsPersistentAcrossWindowTicks(t *testing.T) {
 	store, actor := localFixture(t)
 	ctx := context.Background()

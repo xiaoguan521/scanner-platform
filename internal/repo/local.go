@@ -22,6 +22,10 @@ import (
 
 var ErrInvalidTask = errors.New("invalid task input")
 
+// syntheticDemoTarget is displayed on synthetic findings only. Synthetic
+// tasks never resolve, connect to, or require registration of this address.
+const syntheticDemoTarget = "192.0.2.10:8080"
+
 func randomLocalID() string { return rand.Text() }
 
 type targetOwner struct {
@@ -153,8 +157,16 @@ func resolveTargets(ctx context.Context, tx *sql.Tx, in taskflow.TaskInput) ([]s
 		return nil, detail, ErrInvalidTask
 	}
 	if in.Synthetic {
-		if in.Engine != "" && in.Engine != "synthetic" || in.InputPath != "" || in.InputKind != "" || in.Scheme != "" || in.AssetID != "" || !emptyPortProbeConfig(in.PortProbe) {
+		if in.SyntheticProfile != "" && in.SyntheticProfile != taskflow.SyntheticProfileDemo || in.Engine != "" && in.Engine != "synthetic" || in.InputPath != "" || in.InputKind != "" || in.Scheme != "" || in.AssetID != "" || !emptyPortProbeConfig(in.PortProbe) {
 			return nil, detail, ErrInvalidTask
+		}
+		if len(in.Targets) == 0 {
+			// A synthetic task is a local pipeline demonstration, not a scan
+			// against an asset. Keep the display target in the task chunk so the
+			// existing finding/report projection remains useful, but leave the
+			// input target list empty so claim-time scope revalidation is skipped.
+			detail.Owners[syntheticDemoTarget] = targetOwner{Group: "演示环境", Owner: "模拟任务"}
+			return []string{syntheticDemoTarget}, detail, nil
 		}
 	} else if in.Engine == "trivy" {
 		if len(in.Targets) != 0 || in.Scheme != "" || in.AssetID != "" || !emptyPortProbeConfig(in.PortProbe) || !filepath.IsLocal(in.InputPath) || strings.ContainsAny(in.InputPath, "\\:\x00") || len(in.InputPath) > 240 || (in.InputKind != "filesystem" && in.InputKind != "image-archive" && in.InputKind != "rootfs" && in.InputKind != "artifact") {
