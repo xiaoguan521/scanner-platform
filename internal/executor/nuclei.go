@@ -210,6 +210,7 @@ func (r *Runner) nuclei(ctx context.Context, task taskflow.Task, dir string) ([]
 	if err != nil {
 		return nil, err
 	}
+	parsed = filterSoft404Findings(ctx, task.Scheme, targets, parsed, r.Rate, r.Timeout)
 	checks, err := checkWebConfiguration(ctx, task.Scheme, targets, r.Rate, r.Timeout)
 	if err != nil {
 		return nil, &taskflow.ExecutionError{UserMessage: "HTTP 只读基线检查未完成，扫描任务将标记失败，请检查目标服务和 Worker 日志"}
