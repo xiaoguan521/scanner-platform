@@ -1,4 +1,38 @@
-import type { ScanTask } from '../../types';
+import type { Asset, ScanTask } from '../../types';
+
+export interface RegisteredTargetOption {
+  value: string;
+  label: string;
+}
+
+type TargetAsset = Pick<Asset, 'kind' | 'address' | 'ports' | 'requestedPorts' | 'skippedPorts' | 'quarantinedPorts'>;
+
+/**
+ * Build the explicit IP:port choices shown by the task form.
+ *
+ * Synthetic tasks never connect to the target, so the Server accepts a port
+ * that is registered but still waiting for approval. Real Web/ZAP tasks must
+ * keep using approved WEB/NON_WEB ports only.
+ */
+export function registeredTargetOptions(assets: TargetAsset[], includeRegisteredPorts = false): RegisteredTargetOption[] {
+  const options: RegisteredTargetOption[] = [];
+  for (const asset of assets) {
+    if (asset.kind !== 'host') continue;
+    const skipped = new Set([...(asset.skippedPorts ?? []), ...(asset.quarantinedPorts ?? [])]);
+    const approved = new Set((asset.ports ?? [])
+      .filter(port => (port.kind === 'WEB' || port.kind === 'NON_WEB') && !skipped.has(port.port))
+      .map(port => port.port));
+    const ports = includeRegisteredPorts ? (asset.requestedPorts ?? []).filter(port => !skipped.has(port)) : [...approved];
+    for (const port of [...new Set(ports)].sort((a, b) => a - b)) {
+      const target = asset.address.includes(':') ? `[${asset.address}]:${port}` : `${asset.address}:${port}`;
+      options.push({
+        value: target,
+        label: `${target}（${approved.has(port) ? '已审批' : '已登记'}）`,
+      });
+    }
+  }
+  return options;
+}
 
 type TaskTargetFields = Pick<ScanTask, 'engines' | 'targetCount' | 'skippedTargets' | 'portProbePorts' | 'inputPath' | 'chunks'>;
 

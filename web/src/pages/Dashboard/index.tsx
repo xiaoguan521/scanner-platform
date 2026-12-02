@@ -28,7 +28,7 @@ export const DashboardPage: React.FC = () => {
   const scoreColor = riskScore >= 70 ? palette.severity.HIGH.solid : riskScore >= 40 ? palette.severity.MEDIUM.solid : palette.success;
   const quickStart = useMemo(() => [
     { key: 'asset', label: '登记第一个资产', done: Boolean(summary?.assetCount), to: '/assets', action: '去登记' },
-    { key: 'task', label: '发起第一次扫描', done: Boolean(summary?.hasNonSyntheticTask), to: '/tasks', action: '去扫描' },
+    { key: 'task', label: '发起第一次扫描', done: Boolean(summary?.hasNonSyntheticTask), to: '/tasks?create=now', action: '去扫描' },
     { key: 'result', label: '查看第一份扫描结果', done: Boolean(summary?.hasCompletedScan), to: '/findings', action: '看结果' },
   ], [summary]);
   const showQuickStart = !summaryLoading && Boolean(summary) && quickStart.some(step => !step.done);
@@ -42,7 +42,7 @@ export const DashboardPage: React.FC = () => {
       <PageHeader
         title="态势总览"
         description={`已登记 ${summary?.assetCount ?? 0} 台资产 · 规则版本 ${summary?.currentRule?.version ?? '尚未导入'} · 数据每 10 秒刷新`}
-        extra={<Link to="/tasks"><Button type="primary">新建扫描</Button></Link>}
+        extra={<Link to="/tasks?create=now"><Button type="primary">新建扫描</Button></Link>}
       />
       <CollectionNotice loading={summaryLoading} error={summaryError || tasksError} hasData={Boolean(summary)} />
 
@@ -107,12 +107,12 @@ export const DashboardPage: React.FC = () => {
       </AutoGrid>
 
       <AutoGrid min={420}>
-        <Panel flush title="待处置 · 严重 / 高危" extra={<Link to="/findings?severity=CRITICAL">全部 {summary?.pendingCount ?? 0} 项</Link>}>
+        <Panel flush title="待处置 · 严重 / 高危" extra={<Link to="/findings?status=OPEN">全部 {summary?.pendingCount ?? 0} 项</Link>}>
           {(summary?.pendingFindings ?? []).length === 0
             ? <div style={{ padding: '24px 20px', ...muted }}>暂无待处置的严重或高危漏洞</div>
             : (summary?.pendingFindings ?? []).map(finding => <div key={finding.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto auto', gap: 12, alignItems: 'center', padding: '12px 20px', borderTop: rowBorder, fontSize: 13 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                <Link to={`/findings?severity=${finding.severity}&businessGroup=${encodeURIComponent(finding.businessGroup)}`} style={{ color: palette.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{finding.title}</Link>
+                <Link to={`/findings?severity=${finding.severity}&status=${finding.status}&businessGroup=${encodeURIComponent(finding.businessGroup)}`} style={{ color: palette.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{finding.title}</Link>
                 <Mono style={{ ...muted, fontSize: 12 }}>{finding.target}</Mono>
               </div>
               <FindingStatusTag value={finding.status} />
@@ -147,7 +147,7 @@ export const DashboardPage: React.FC = () => {
             const auto = task.engines?.[0] === 'auto';
             const system = systemCoverage(task.systemScanStatus, task.systemScanCode);
             const app = applicationCoverage(task.applicationScanStatus);
-            return <div key={task.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1.3fr) minmax(0, 2fr) 120px', gap: 16, alignItems: 'center', padding: '14px 20px', borderTop: rowBorder, fontSize: 13, minWidth: 640 }}>
+            return <Link key={task.id} to={`/tasks?taskId=${encodeURIComponent(task.id)}`} style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1.3fr) minmax(0, 2fr) 120px', gap: 16, alignItems: 'center', padding: '14px 20px', borderTop: rowBorder, fontSize: 13, minWidth: 640, color: palette.text }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}><Mono>{target.primary}</Mono><span style={{ ...muted, fontSize: 12 }}>{formatTime(task.createdAt)} · {target.detail}</span></div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {auto ? <>
@@ -157,7 +157,7 @@ export const DashboardPage: React.FC = () => {
                 </> : <StatusPill tone="neutral">{task.synthetic ? '模拟任务' : task.inputPath ? '离线输入扫描' : (task.engines ?? []).join(' / ')}</StatusPill>}
               </div>
               <span style={{ justifySelf: 'end' }}><TaskStatusTag value={task.status} /></span>
-            </div>;
+            </Link>;
           })}
         </div>
       </Panel>

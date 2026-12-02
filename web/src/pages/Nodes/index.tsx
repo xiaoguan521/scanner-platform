@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { DataTable } from '../../components/DataState';
-import { Alert, Button, Descriptions, Form, Input, List, message, Modal, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Descriptions, Form, Input, List, message, Modal, Select, Space, Tabs, Tag, Typography, Upload } from 'antd';
+import { UploadOutlined } from '@ant-design/icons';
 import { apiClient, errorMessage } from '../../api/client';
 import { CollectionNotice } from '../../api/CollectionNotice';
 import { TitleWithHelp } from '../../components/HelpTip';
@@ -25,19 +26,20 @@ const lifecycleEventLabel=(value:NodeLifecycleEvent['kind'])=>({REGISTERED:'登�
 export const NodesPage:React.FC=()=>{
   const {palette}=useAppTheme();
   const {canWrite,isAdmin:canAdmin}=useAuth();
+  const [activeTab,setActiveTab]=useState('nodes');
   const [nodeSearch,setNodeSearch]=useState('');const [ruleSearch,setRuleSearch]=useState('');
   const [jobSearch,setJobSearch]=useState('');const [jobStatus,setJobStatus]=useState('ALL');const [jobKind,setJobKind]=useState('ALL');
   const [customSearch,setCustomSearch]=useState('');const [customSeverity,setCustomSeverity]=useState('ALL');const [customEnabled,setCustomEnabled]=useState('ALL');
-  // Each inventory pages and polls on its own; filters return it to page 1.
+  // Each inventory pages on its own and only polls while its tab is active.
   const {page:nodePage,pageSize:nodePageSize,onChange:onNodePageChange}=usePageState(nodeSearch,10);
   const {page:rulePage,pageSize:rulePageSize,onChange:onRulePageChange}=usePageState(ruleSearch,10);
   const {page:jobPage,pageSize:jobPageSize,onChange:onJobPageChange}=usePageState([jobSearch,jobStatus,jobKind],10);
   const {page:customPage,pageSize:customPageSize,setPage:setCustomPage,onChange:onCustomPageChange}=usePageState([customSearch,customSeverity,customEnabled],10);
-  const inventory={pollMs:pollIntervals.activeTask,errorFallback:'系统清册服务不可用'};
-  const nodeList=useQuery(signal=>apiClient.nodesPage<NodeInfo>(nodePage,nodePageSize,{search:nodeSearch},signal),[nodePage,nodePageSize,nodeSearch],inventory);
-  const ruleList=useQuery(signal=>apiClient.rulesPage<RuleBundle>(rulePage,rulePageSize,{search:ruleSearch},signal),[rulePage,rulePageSize,ruleSearch],inventory);
-  const jobList=useQuery(signal=>apiClient.ruleJobsPage<RuleJob>(jobPage,jobPageSize,{search:jobSearch,status:jobStatus,kind:jobKind},signal),[jobPage,jobPageSize,jobSearch,jobStatus,jobKind],inventory);
-  const customList=useQuery(signal=>apiClient.customRulesPage<CustomRule>(customPage,customPageSize,{search:customSearch,severity:customSeverity,enabled:customEnabled},signal),[customPage,customPageSize,customSearch,customSeverity,customEnabled],inventory);
+  const pollFor=(tab:string)=>({pollMs:activeTab===tab?pollIntervals.activeTask:undefined,errorFallback:'系统清册服务不可用'});
+  const nodeList=useQuery(signal=>apiClient.nodesPage<NodeInfo>(nodePage,nodePageSize,{search:nodeSearch},signal),[nodePage,nodePageSize,nodeSearch],pollFor('nodes'));
+  const ruleList=useQuery(signal=>apiClient.rulesPage<RuleBundle>(rulePage,rulePageSize,{search:ruleSearch},signal),[rulePage,rulePageSize,ruleSearch],pollFor('rules'));
+  const jobList=useQuery(signal=>apiClient.ruleJobsPage<RuleJob>(jobPage,jobPageSize,{search:jobSearch,status:jobStatus,kind:jobKind},signal),[jobPage,jobPageSize,jobSearch,jobStatus,jobKind],pollFor('rules'));
+  const customList=useQuery(signal=>apiClient.customRulesPage<CustomRule>(customPage,customPageSize,{search:customSearch,severity:customSeverity,enabled:customEnabled},signal),[customPage,customPageSize,customSearch,customSeverity,customEnabled],pollFor('custom'));
   const nodes=nodeList.data?.items??[];const nodeTotal=nodeList.data?.total??0;
   const bundles=ruleList.data?.items??[];const ruleTotal=ruleList.data?.total??0;
   const jobs=jobList.data?.items??[];const jobTotal=jobList.data?.total??0;
@@ -99,8 +101,10 @@ export const NodesPage:React.FC=()=>{
   const rulesTab=<div style={{display:'flex',flexDirection:'column',gap:16}}>
     <Panel flush title={<TitleWithHelp title="规则包版本" helpTitle="规则包验签与激活" help="只有 Updater 写入规则目录。外部规则包导入和激活需要受信任公钥验证签名，并检查文件 SHA-256；未验签的历史版本可查看，不能通过此页面激活。真实任务在执行前校验固定规则版本。"/>} extra={<Space wrap>
       <Input aria-label="规则包搜索" placeholder="搜索版本或渠道" allowClear value={ruleSearch} onChange={event=>setRuleSearch(event.target.value)} style={{width:180}}/>
-      <input aria-label="选择离线规则包" type="file" accept=".zip" disabled={!canWrite} onChange={e=>setFile(e.target.files?.[0]??null)} style={{fontSize:12,color:palette.textSecondary,maxWidth:200}}/>
-      <Button disabled={!canWrite||!file} loading={busy} onClick={()=>void run(()=>importRules(file!))}>离线导入 ZIP</Button>
+      <Upload accept=".zip" maxCount={1} showUploadList={false} disabled={!canWrite} beforeUpload={selected=>{setFile(selected);return false;}}>
+        <Button icon={<UploadOutlined/>} disabled={!canWrite}>{file?file.name:'选择离线 ZIP'}</Button>
+      </Upload>
+      <Button type={file?'primary':'default'} disabled={!canWrite||!file} loading={busy} onClick={()=>void run(()=>importRules(file!)).then(ok=>{if(ok)setFile(null);})}>离线导入 ZIP</Button>
       <Button disabled={!canWrite} onClick={()=>setFetchOpen(true)}>从规则源下载</Button>
     </Space>}>
       <div style={{padding:'0 20px 12px',...small}}>网页上传 ZIP 上限为 256 MiB，须包含 manifest.json、manifest.json.sig 和 nuclei/、trivy/ 下声明的规则文件。更大的漏洞库制品请在 Updater 所在机器运行 <Mono>sec-updater --import-bundle-file /路径/vulnerability-data.zip</Mono> 后重启 Updater，再在此处激活或显式回滚。</div>
@@ -135,9 +139,18 @@ export const NodesPage:React.FC=()=>{
     ]}/>
   </Panel>;
 
+  const openCreateRule=()=>{setEditingRule(null);ruleForm.resetFields();ruleForm.setFieldsValue({severity:'medium',matchType:'word',part:'body',enabled:true});setRuleOpen(true);};
+  const headerAction=activeTab==='nodes'
+    ?<Button type="primary" disabled={!canAdmin} onClick={()=>{nodeForm.resetFields();nodeForm.setFieldsValue({kind:'worker'});setNodeRegisterOpen(true);}}>登记节点</Button>
+    :activeTab==='rules'
+      ?<Button type="primary" disabled={!canWrite} onClick={()=>setFetchOpen(true)}>从规则源下载</Button>
+      :activeTab==='custom'
+        ?<Button type="primary" disabled={!canWrite} onClick={openCreateRule}>新增规则</Button>
+        :undefined;
+
   return <div style={{display:'flex',flexDirection:'column',gap:16}}>
     <PageHeader title="节点与规则库" description="扫描节点心跳、引擎状态、规则包版本和自定义规则"
-      extra={<Button type="primary" disabled={!canAdmin} onClick={()=>{nodeForm.resetFields();nodeForm.setFieldsValue({kind:'worker'});setNodeRegisterOpen(true);}}>登记节点</Button>}/>
+      extra={headerAction}/>
     <CollectionNotice loading={systemLoading} error={systemError} hasData={nodes.length>0||bundles.length>0||jobs.length>0||customRules.length>0}/>
     <AutoGrid min={200} gap={12}>
       <StatCard title="在线节点" value={onlineNodes} suffix={`/ ${nodeTotal}`} valueColor={onlineNodes?palette.success:palette.textTertiary}/>
@@ -145,7 +158,7 @@ export const NodesPage:React.FC=()=>{
       <StatCard title="当前规则版本" value={<Mono style={{fontSize:20}}>{currentBundle?.version??'—'}</Mono>} footer={currentBundle?(currentBundle.signatureVerified?'签名已验证':'签名未验证'):ruleTotal?'请在规则包中查看当前版本':'尚未导入规则包'}/>
       <StatCard title="自定义规则" value={customTotal} footer="当前筛选下的规则数"/>
     </AutoGrid>
-    <Tabs items={[
+    <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
       {key:'nodes',label:`节点与引擎（${nodeTotal}）`,children:nodesTab},
       {key:'rules',label:`规则包（${ruleTotal}）`,children:rulesTab},
       {key:'custom',label:`自定义规则（${customTotal}）`,children:customTab},
@@ -180,7 +193,7 @@ export const NodesPage:React.FC=()=>{
       <Form form={ruleForm} layout="vertical" onFinish={saveRule} initialValues={{severity:'medium',matchType:'word',part:'body',enabled:true}}>
         <Form.Item name="id" label="规则 ID（仅小写英文、数字、短横线）" rules={[{required:true,pattern:/^[a-z0-9][a-z0-9_-]{0,99}$/}]}><Input disabled={!!editingRule} maxLength={100} placeholder="例如 legacy-console-banner"/></Form.Item>
         <Form.Item name="name" label="规则名称" rules={[{required:true,max:120}]}><Input maxLength={120}/></Form.Item>
-        <Form.Item name="severity" label="严重程度" rules={[{required:true}]}><Select options={['info','low','medium','high','critical'].map(value=>({value,label:value.toUpperCase()}))}/></Form.Item>
+        <Form.Item name="severity" label="严重程度" rules={[{required:true}]}><Select options={['critical','high','medium','low','info'].map(value=>({value,label:severityMeta[value.toUpperCase() as keyof typeof severityMeta].label}))}/></Form.Item>
         <Form.Item name="description" label="说明"><Input.TextArea rows={2} maxLength={2000}/></Form.Item>
         <Form.Item name="path" label="请求路径（同源只读 GET）" extra="以 / 开头，例如 /actuator/env；留空则检查根路径 /。只发只读 GET，不发送 payload。"><Input placeholder="/ 或 /actuator/env"/></Form.Item>
         <Form.Item name="matchType" label="匹配方式" rules={[{required:true}]}><Select options={[{value:'word',label:'响应文本包含'}, {value:'regex',label:'响应内容正则'}, {value:'status',label:'HTTP 状态码'}]}/></Form.Item>

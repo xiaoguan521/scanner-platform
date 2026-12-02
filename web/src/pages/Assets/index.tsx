@@ -210,7 +210,7 @@ export const AssetsPage: React.FC = () => {
       setAssets(prev=>prev.map(item=>item.id===candidateAsset.id?{...item,requestedPorts}:item));
       setCandidateAsset({...candidateAsset,requestedPorts});
       setSelectedCandidatePorts([]);
-      message.success(`已提交 ${ports.length} 个端口申请，请到“授权与时间窗”由运维审批`);
+      message.success(`已提交 ${ports.length} 个端口申请，请到“授权范围”由运维审批`);
     } catch(cause) {message.error(errorMessage(cause,'端口申请失败'));}
     finally {setRequestingCandidates(false);}
   };
@@ -320,7 +320,9 @@ export const AssetsPage: React.FC = () => {
             {detailAsset.kind==='host'&&<Button loading={checkingAsset===detailAsset.id} onClick={()=>void checkReachability(detailAsset)}>检测可达性</Button>}
             <Button disabled={!canEdit} onClick={()=>openEdit(detailAsset)}>编辑资产</Button>
             {detailAsset.kind==='host'&&<Button onClick={()=>setSshProfileIds([detailAsset.id])}>生成 SSH 采集配置</Button>}
-            {(detailInsight?.activeFindingCount??0)>0&&<Link to={`/findings?assetId=${encodeURIComponent(detailAsset.id)}`}><Button type="primary">查看 {detailInsight?.activeFindingCount} 项活动漏洞</Button></Link>}
+            {detailAsset.kind==='host'&&canEdit&&<Link to={`/scopes?requestAssetId=${encodeURIComponent(detailAsset.id)}`}><Button>申请范围授权</Button></Link>}
+            {detailAsset.kind==='host'&&canEdit&&<Link to={`/tasks?create=now&assetId=${encodeURIComponent(detailAsset.id)}`}><Button type="primary">发起扫描</Button></Link>}
+            {(detailInsight?.activeFindingCount??0)>0&&<Link to={`/findings?assetId=${encodeURIComponent(detailAsset.id)}`}><Button>查看 {detailInsight?.activeFindingCount} 项活动漏洞</Button></Link>}
           </Space>
         </div>
         <AutoGrid min={180} gap={12}>

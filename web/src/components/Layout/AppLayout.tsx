@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Badge,
   Layout,
   Menu,
   type MenuProps,
+  Skeleton,
   Space,
   Button,
   Tooltip,
 } from 'antd';
 import {
+  BellOutlined,
   DashboardOutlined,
   ApartmentOutlined,
   RadarChartOutlined,
@@ -20,6 +23,8 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppTheme } from '../../context/ThemeContext';
 import { SystemStatusContext, useSystemStatus } from '../../api/hooks';
+import { pollIntervals } from '../../api/polling';
+import { useQuery } from '../../api/query';
 import { roleNames, StatusPill } from '../Semantic';
 import { useAuth } from '../../auth/AuthProvider';
 import { navigationLabel, visibleNavigation } from './navigation';
@@ -36,6 +41,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const systemStatus = useSystemStatus();
   const { status, error } = systemStatus;
   const { user, logout } = useAuth();
+  const unreadQuery = useQuery(
+    signal => apiClient.notificationsPage(1, 1, true, signal).then(res => res.unreadCount ?? 0),
+    [user?.id, location.pathname === '/notifications'],
+    { enabled: Boolean(user), pollMs: pollIntervals.systemStatus, emptyValue: 0 },
+  );
+  const unreadCount = unreadQuery.data ?? 0;
   // Pages wait for the platform time zone so every time renders in it from the
   // start; if settings cannot be read, the browser's zone is used.
   const [timeZoneReady, setTimeZoneReady] = useState(false);
@@ -58,6 +69,13 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     ? { key: group.children[0].key, icon: icons[group.key], label: group.children[0].label }
     : { key: group.key, icon: icons[group.key], label: group.label, children: group.children.map(item => ({ key: item.key, label: item.label })) });
   const selectedLabel = navigationLabel(location.pathname, groups);
+  const activeGroup = groups.find(group => group.children.length > 1 && group.children.some(item => item.key === location.pathname))?.key;
+  const [openKeys, setOpenKeys] = useState<string[]>(() => activeGroup ? [activeGroup] : []);
+  useEffect(() => {
+    if (activeGroup && !collapsed) {
+      setOpenKeys(prev => prev.includes(activeGroup) ? prev : [...prev, activeGroup]);
+    }
+  }, [activeGroup, collapsed]);
   const sectionLabel = groups.find(group => group.children.some(item => item.key === location.pathname))?.label;
   const serviceTone = error ? 'error' : status?.ready ? 'ok' : 'neutral';
 
@@ -69,7 +87,15 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         collapsible
         collapsed={collapsed}
         onCollapse={(val) => setCollapsed(val)}
-        style={{ borderRight: `1px solid ${palette.borderSubtle}`, background: palette.bgSider }}
+        style={{
+          borderRight: `1px solid ${palette.borderSubtle}`,
+          background: palette.bgSider,
+          position: 'sticky',
+          top: 0,
+          height: '100vh',
+          overflowY: 'auto',
+          zIndex: 11,
+        }}
         width={232}
       >
         <div style={{ height: 64, display: 'flex', alignItems: 'center', padding: collapsed ? '0 17px' : '0 20px', gap: 10 }}>
@@ -85,7 +111,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         <Menu
           mode="inline"
           selectedKeys={[location.pathname]}
-          defaultOpenKeys={groups.filter(group => group.children.some(item => item.key === location.pathname)).map(group => group.key)}
+          openKeys={collapsed ? undefined : openKeys}
+          onOpenChange={keys => setOpenKeys(keys)}
           items={menuItems}
           onClick={({ key }) => navigate(key)}
           style={{ background: 'transparent', borderInlineEnd: 0, padding: '0 8px' }}
@@ -106,6 +133,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             lineHeight: 'normal',
             flexWrap: 'wrap',
             gap: 12,
+            position: 'sticky',
+            top: 0,
+            zIndex: 10,
           }}
         >
           <nav aria-label="当前位置" style={{ fontSize: 13, color: palette.textTertiary }}>
@@ -117,6 +147,19 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             <Tooltip title={error ? `平台连接失败：${error}` : status ? (status.ready ? '平台服务运行正常' : '平台服务尚未就绪') : '正在读取平台服务状态'}>
               <span aria-label="平台服务状态"><StatusPill tone={serviceTone}>{error ? '服务连接异常' : status?.ready ? '服务正常' : '服务未就绪'}</StatusPill></span>
             </Tooltip>
+            {user && (
+              <Tooltip title={unreadCount ? `${unreadCount} 条未读通知` : '通知中心'}>
+                <Badge count={unreadCount} size="small" overflowCount={99} offset={[-4, 4]}>
+                  <Button
+                    type="text"
+                    aria-label={unreadCount ? `通知中心（${unreadCount} 条未读）` : '通知中心'}
+                    icon={<BellOutlined />}
+                    onClick={() => navigate('/notifications')}
+                    style={{ color: location.pathname === '/notifications' ? palette.primary : palette.textSecondary }}
+                  />
+                </Badge>
+              </Tooltip>
+            )}
             <Tooltip title={isDark ? '切换至浅色模式' : '切换至深色模式'}>
               <Button
                 type="text"
@@ -130,8 +173,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           </Space>
         </Header>
 
-        <Content style={{ padding: '24px 32px 40px', minHeight: 280, overflowY: 'auto' }}>
-          <SystemStatusContext.Provider value={systemStatus}>{timeZoneReady ? children : null}</SystemStatusContext.Provider>
+        <Content style={{ padding: '24px 32px 40px', minHeight: 280 }}>
+          <SystemStatusContext.Provider value={systemStatus}>{timeZoneReady ? children : <Skeleton active paragraph={{ rows: 6 }} />}</SystemStatusContext.Provider>
         </Content>
       </Layout>
     </Layout>

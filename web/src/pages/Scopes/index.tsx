@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { DataTable } from '../../components/DataState';
-import { Alert, Button, Form, Input, message, Modal, Select, Space, Typography } from 'antd';
+import { Alert, Button, DatePicker, Form, Input, message, Modal, Select, Space, TimePicker, Typography } from 'antd';
+import dayjs from 'dayjs';
 import { PlusOutlined } from '@ant-design/icons';
 import { apiClient, errorMessage } from '../../api/client';
 import { useCollection } from '../../api/hooks';
@@ -38,6 +40,7 @@ type ReviewTarget = { kind: 'scope'; id: string; requestedBy?: string } |
 export const ScopesPage: React.FC = () => {
   const { user, canWrite, canReview } = useAuth();
   const { palette } = useAppTheme();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { data: assets } = useCollection('assets');
   // Unfiltered total for the summary tile; only refreshed by unfiltered loads.
   const [allScopeTotal, setAllScopeTotal] = useState<number | null>(null);
@@ -59,6 +62,18 @@ export const ScopesPage: React.FC = () => {
   const pendingPortReview = reviewTarget?.kind === 'port';
   const hostAssets = useMemo(() => assets.filter(asset => asset.kind === 'host'), [assets]);
   const canRequest = canWrite;
+  useEffect(() => {
+    const requestAssetId = searchParams.get('requestAssetId');
+    if (!requestAssetId) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('requestAssetId');
+    setSearchParams(next, { replace: true });
+    if (!canRequest) return;
+    setEditingScope(null);
+    requestForm.resetFields();
+    requestForm.setFieldValue('assetId', requestAssetId);
+    setRequestOpen(true);
+  }, [searchParams, setSearchParams, canRequest, requestForm]);
   
   const scopeStatus = (scope: AuthorizedScope): ReviewStatus | 'REVOKED' =>
     scope.status ?? (scope.isActive ? 'APPROVED' : 'PENDING');
@@ -259,7 +274,7 @@ export const ScopesPage: React.FC = () => {
     <Modal title="批量续期授权范围" open={renewOpen} onCancel={() => { setRenewOpen(false); setRenewExpiry(''); }} onOk={() => void renewScopes()} okButtonProps={{ loading: busy, disabled: selectedScopeIDs.length === 0 }}>
       <Alert type="warning" showIcon message={`将续期 ${selectedScopeIDs.length} 条已批准授权`} description="续期会保留原目标和时间窗，但立即清除原审批并重置为待审核；不会直接延长扫描执行权限。" style={{ marginBottom: 14 }} />
       <Typography.Text strong>新的授权截止时间</Typography.Text>
-      <Input aria-label="续期后的截止时间" style={{ marginTop: 8 }} type="datetime-local" value={renewExpiry} onChange={event => setRenewExpiry(event.target.value)} />
+      <DatePicker aria-label="续期后的截止时间" showTime format="YYYY-MM-DD HH:mm" style={{ marginTop: 8, width: '100%' }} value={renewExpiry ? dayjs(renewExpiry) : null} onChange={value => setRenewExpiry(value ? value.toISOString() : '')} placeholder="选择新的截止时间" />
     </Modal>
     <Modal title={editingScope ? '修改授权范围' : '申请扫描授权（单个主机 IP）'} open={requestOpen}
       onCancel={() => { setRequestOpen(false); setEditingScope(null); requestForm.resetFields(); }} onOk={() => requestForm.submit()} okButtonProps={{ loading: busy }}>
@@ -267,9 +282,12 @@ export const ScopesPage: React.FC = () => {
       <Form<ScopeForm> form={requestForm} layout="vertical" onFinish={requestScope} initialValues={{ weekdays: [1, 2, 3, 4, 5], start: '09:00', end: '18:00', timeZone: 'Asia/Shanghai' }}>
         <Form.Item name="assetId" label="从资产台账选择主机" rules={[{ required: true }]}><Select showSearch optionFilterProp="label" options={hostAssets.map(a => ({ value: a.id, label: a.address + ' (' + a.businessGroup + ')' }))} /></Form.Item>
         <Form.Item name="weekdays" label="允许星期" rules={[{ required: true, type: 'array', min: 1 }]}><Select mode="multiple" options={weekdays} /></Form.Item>
-        <Space align="start"><Form.Item name="start" label="起始时间" rules={[{ required: true }]}><Input placeholder="09:00" maxLength={5} /></Form.Item><Form.Item name="end" label="结束时间（可跨午夜）" rules={[{ required: true }]}><Input placeholder="18:00" maxLength={5} /></Form.Item></Space>
+        <Space align="start">
+          <Form.Item name="start" label="起始时间" rules={[{ required: true }]} getValueProps={v => ({ value: v ? dayjs(v, 'HH:mm') : null })} getValueFromEvent={v => (v ? v.format('HH:mm') : '')}><TimePicker format="HH:mm" needConfirm={false} /></Form.Item>
+          <Form.Item name="end" label="结束时间（可跨午夜）" rules={[{ required: true }]} getValueProps={v => ({ value: v ? dayjs(v, 'HH:mm') : null })} getValueFromEvent={v => (v ? v.format('HH:mm') : '')}><TimePicker format="HH:mm" needConfirm={false} /></Form.Item>
+        </Space>
         <Form.Item name="timeZone" label="时区" rules={[{ required: true }]}><Select options={['Asia/Shanghai', 'Asia/Singapore', 'UTC', 'Asia/Tokyo'].map(z => ({ value: z, label: z }))} /></Form.Item>
-        <Form.Item name="expiresAt" label="授权截止时间" rules={[{ required: true }]} extra="必须晚于当前时间；最大有效期为一年"><Input type="datetime-local" /></Form.Item>
+        <Form.Item name="expiresAt" label="授权截止时间" rules={[{ required: true }]} extra="必须晚于当前时间；最大有效期为一年" getValueProps={v => ({ value: v ? dayjs(v) : null })} getValueFromEvent={v => (v ? v.toISOString() : '')}><DatePicker showTime format="YYYY-MM-DD HH:mm" style={{ width: '100%' }} placeholder="选择截止时间" /></Form.Item>
       </Form>
     </Modal>
     <Modal title="人工审批" open={!!reviewTarget} onCancel={() => setReviewTarget(null)} onOk={() => reviewForm.submit()} okButtonProps={{ loading: busy }}>

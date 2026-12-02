@@ -208,14 +208,18 @@ export const FindingsPage: React.FC = () => {
                     </Button>
                   )}
                   {r.status === 'IN_PROGRESS' && (
-                    <Button
-                      type="link"
-                      size="small"
-                      disabled
-                      onClick={event => { event.stopPropagation(); void handleUpdateStatus(r.id, 'FIXED'); }}
-                    >
-                      标记修复
-                    </Button>
+                    <Tooltip title="修复状态需经完整扫描并达到连续未检出阈值后由平台自动判定">
+                      <span>
+                        <Button
+                          type="link"
+                          size="small"
+                          disabled
+                          onClick={event => { event.stopPropagation(); void handleUpdateStatus(r.id, 'FIXED'); }}
+                        >
+                          标记修复
+                        </Button>
+                      </span>
+                    </Tooltip>
                   )}
                   {r.status !== 'FALSE_POSITIVE' && r.status !== 'FIXED' && r.status !== 'ACCEPTED_RISK' && (
                     <Button

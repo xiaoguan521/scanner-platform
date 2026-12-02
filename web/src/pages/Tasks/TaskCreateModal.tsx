@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Form, Input, InputNumber, message, Modal, Select, Space, Steps, Tag, Typography, theme } from 'antd';
+import { Alert, Button, Card, Checkbox, Collapse, DatePicker, Descriptions, Form, Input, InputNumber, message, Modal, Select, Space, Steps, Tag, TimePicker, Typography, theme } from 'antd';
+import dayjs from 'dayjs';
 import { apiClient, errorMessage } from '../../api/client';
 import { createTask, deleteScanPlan, saveSchedule, updateSchedule } from '../../api/runtime';
 import type { Asset, CustomRule, PortProbeRange, ScanPlan, ScanTask, Schedule, TaskInput, ScanPolicy } from '../../types';
 
 import { parsePortRanges, showRanges, coversAllPorts, presetLabels, summarizePorts, compressPorts, previewProbePorts } from './policy';
 import { assertTaskSubmission, isAutoTaskWizard, wizardStepFields } from './wizard';
+import { registeredTargetOptions } from './targets';
 
 const dayOptions=['周日','周一','周二','周三','周四','周五','周六'].map((label,value)=>({label,value}));
 type Values={engine:'auto'|'synthetic'|'nuclei'|'trivy'|'zap'|'port-probe';scheme:'http'|'https';inputPath:string;inputKind:'filesystem'|'image-archive'|'rootfs'|'artifact';targets:string[];assetIds:string[];scanPlan:string;portPreset:'common'|'custom'|'common-and-custom'|'registered'|'full';intensity:'gentle'|'standard'|'aggressive';portRanges:string;portExclusions:string;opsApproved:boolean;customRuleIds:string[];mode:'now'|'schedule';name:string;nextRun:string;intervalMinutes:number;window:boolean;weekdays:number[];start:string;end:string;timeZone:string};
@@ -18,7 +20,7 @@ function validateProbeRanges(text?:string):void{
 export const confirmFull=()=>new Promise<boolean>(resolve=>Modal.confirm({title:'确认全端口探测',content:'将对这台主机的 TCP 1–65535 端口发起连接（排除项会跳过）。按每次连接超时 1 秒、并发 16 粗略估算约 69 分钟；实际时间取决于速率、超时和响应，服务识别与漏洞检测会额外耗时。可能增加目标连接数及日志量，请确认维护窗口和授权范围。',okText:'确认全端口范围',cancelText:'返回修改',onOk:()=>resolve(true),onCancel:()=>resolve(false)}));
 
 /** What the page asks the dialog to open with. */
-export type TaskCreateRequest = { kind: 'new'; mode: 'now' | 'schedule' } | { kind: 'schedule'; schedule: Schedule } | { kind: 'copy'; task: ScanTask };
+export type TaskCreateRequest = { kind: 'new'; mode: 'now' | 'schedule'; assetId?: string } | { kind: 'schedule'; schedule: Schedule } | { kind: 'copy'; task: ScanTask };
 
 // Create a task or schedule, edit a schedule, or start from an existing task.
 // Simple engines use one form; automatic scans walk through the wizard steps.
@@ -69,10 +71,7 @@ export const TaskCreateModal:React.FC<{
       setWizardStep(Math.min(3,wizardStep+1));
     }catch(cause){if(cause instanceof Error)message.error(cause.message);}
   };
-  const options=assets.filter(a=>a.kind==='host').flatMap(a=>(a.ports??[]).filter(item=>item.kind==='WEB'||item.kind==='NON_WEB').map(item=>{
-    const target=(a.address.includes(':')?'['+a.address+']':a.address)+':'+item.port;
-    return {value:target,label:target+'（已审批）'};
-  }));
+  const options=registeredTargetOptions(assets,engine==='synthetic');
   useEffect(()=>{if(engine==='port-probe'&&mode==='schedule')form.setFieldValue('mode','now');},[engine,mode,form]);
   const choosePlan=(plan:ScanPlan)=>{form.setFieldsValue({scanPlan:plan.id,...plan.defaults});};
   const removePlan=(plan:ScanPlan)=>Modal.confirm({title:'删除自定义扫描方案',content:`删除“${plan.title}”后不会影响已经创建的任务；之后不能再从方案卡片选择它。`,okText:'删除',okButtonProps:{danger:true},cancelText:'取消',onOk:async()=>{try{await deleteScanPlan(plan.id);setScanPlans(prev=>prev.filter(item=>item.id!==plan.id));if(selectedPlan===plan.id){const quick=scanPlans.find(item=>item.id==='quick');if(quick)choosePlan(quick);}message.success('自定义扫描方案已删除');}catch(cause){message.error(errorMessage(cause,'删除扫描方案失败'));throw cause;}}});
@@ -87,7 +86,7 @@ export const TaskCreateModal:React.FC<{
       const timeWindows=values.window?[{weekdays:values.weekdays,start:values.start,end:values.end,timeZone:values.timeZone}]:[];
       const buildInput=(assetId:string):TaskInput=>values.engine==='auto'||values.engine==='port-probe'
         ?{synthetic:false,engine:values.engine,assetId,portProbe:{preset:values.portPreset??'common',ranges:requestedRanges,intensity:values.intensity??'gentle',fullConfirmed:fullRange,exclusions:parsePortRanges(values.portExclusions),opsApproved:Boolean(values.opsApproved)},...(values.engine==='auto'&&values.customRuleIds?.length?{customRuleIds:values.customRuleIds}:{}),targets:[],timeWindows}
-        :{synthetic:values.engine==='synthetic',...(values.engine!=='synthetic'?{engine:values.engine}:{}),...(values.engine==='trivy'?{inputPath:values.inputPath,inputKind:values.inputKind}:values.engine!=='synthetic'?{scheme:values.scheme}:{}),targets:values.engine==='trivy'?[]:values.targets,timeWindows};
+        :{synthetic:values.engine==='synthetic',...(values.engine==='synthetic'?{syntheticProfile:'demo'}:{}),...(values.engine!=='synthetic'?{engine:values.engine}:{}),...(values.engine==='trivy'?{inputPath:values.inputPath,inputKind:values.inputKind}:values.engine!=='synthetic'?{scheme:values.scheme}:{}),targets:values.engine==='synthetic'?[]:values.engine==='trivy'?[]:values.targets,timeWindows};
       const hostIds=values.engine==='auto'||values.engine==='port-probe'?values.assetIds:[''];
       if(values.mode==='schedule'){
         const date=new Date(values.nextRun);if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now()) throw new Error('首次运行时间必须晚于现在');
@@ -116,10 +115,11 @@ export const TaskCreateModal:React.FC<{
       setOpen(false);setEditingSchedule(null);form.resetFields();
     }catch(e){message.error(errorMessage(e,'创建失败'));}finally{setBusy(false);}
   };
-  const openCreate=(selectedMode:'now'|'schedule')=>{
+  const openCreate=(selectedMode:'now'|'schedule',assetId?:string)=>{
     setEditingSchedule(null);setWizardStep(0);
     form.resetFields();
     form.setFieldValue('mode',selectedMode);
+    if(assetId)form.setFieldValue('assetIds',[assetId]);
     setOpen(true);
   };
   const openScheduleEdit=(schedule:Schedule)=>{
@@ -137,7 +137,7 @@ export const TaskCreateModal:React.FC<{
   };
   useEffect(()=>{
     if(!request)return;
-    if(request.kind==='new')openCreate(request.mode);
+    if(request.kind==='new')openCreate(request.mode,request.assetId);
     else if(request.kind==='schedule')openScheduleEdit(request.schedule);
     else copyTask(request.task);
   // Each request object opens the dialog once.
@@ -163,22 +163,26 @@ export const TaskCreateModal:React.FC<{
           {engine==='auto'&&<Form.Item name="customRuleIds" label="自定义漏洞规则" extra="留空时自动使用全部启用规则。规则只对识别出的 HTTP(S) 服务执行只读检查。"><Select mode="multiple" allowClear showSearch optionFilterProp="label" options={customRules.filter(rule=>rule.enabled).map(rule=>({value:rule.id,label:`${rule.name} · ${rule.severity}`}))} placeholder="默认使用全部启用规则"/></Form.Item>}
           <Alert style={{marginBottom:16}} type="warning" showIcon message={engine==='auto'?'自动综合扫描只限选定主机和端口范围':'只对所选主机执行 TCP 连接探测'} description={engine==='auto'?'本次明确填写且经运维授权的范围内，开放 HTTP(S) 端口会执行只读漏洞检查；Worker SSH 档案匹配且端口开放时会采集系统包。端口不会扩展到范围之外，也不会登记为长期授权端口。':'不会发送应用数据、识别服务或自动进行漏洞扫描。'} />
           </div>
-        </>:<>
+        </>:engine==='synthetic'?<Alert style={{marginBottom:16}} type="info" showIcon message="模拟任务不连接目标" description="该任务只在本地生成演示发现项，不访问服务器、不需要选择资产或端口；结果会明确标记为“模拟结果”。"/>:<>
         <Form.Item name="targets" label="目标 IP:端口" rules={[{required:true,type:'array',min:1}]} extra="先在资产页面登记目标和端口；被标记跳过的端口会被排除。"><Select mode="multiple" showSearch optionFilterProp="label" options={options} placeholder="选择明确登记的目标"/></Form.Item></>}
         <div hidden={wizard&&wizardStep!==2}><Form.Item name="mode" label="发起方式"><Select disabled={!!editingSchedule} options={[{value:'now',label:'立即入队'},{value:'schedule',label:'定时发起',disabled:engine==='port-probe'}]}/></Form.Item>
-        {mode==='schedule'&&<><Form.Item name="name" label="定时任务名称" rules={[{required:true}]}><Input maxLength={100}/></Form.Item><Form.Item name="nextRun" label="首次运行时间" rules={[{required:true}]}><Input type="datetime-local" step={1}/></Form.Item><Form.Item name="intervalMinutes" label="重复间隔（分钟，0 为仅一次）"><InputNumber min={0} max={525600}/></Form.Item></>}
+        {mode==='schedule'&&<><Form.Item name="name" label="定时任务名称" rules={[{required:true}]}><Input maxLength={100}/></Form.Item><Form.Item name="nextRun" label="首次运行时间" rules={[{required:true}]} getValueProps={v=>({value:v?dayjs(v):null})} getValueFromEvent={v=>(v?v.toISOString():'')}><DatePicker showTime format="YYYY-MM-DD HH:mm" style={{width:'100%'}} placeholder="选择首次运行时间"/></Form.Item><Form.Item name="intervalMinutes" label="重复间隔（分钟，0 为仅一次）"><InputNumber min={0} max={525600}/></Form.Item></>}
         <Form.Item name="window" label="限制执行时间窗"><Select options={[{value:false,label:'不限时间'},{value:true,label:'使用指定时间窗'}]}/></Form.Item>
-        {useWindow&&<><Form.Item name="weekdays" label="允许开始的星期" rules={[{required:true,type:'array',min:1}]}><Select mode="multiple" options={dayOptions}/></Form.Item><Space><Form.Item name="start" label="开始时间" rules={[{required:true}]}><Input placeholder="09:00" maxLength={5}/></Form.Item><Form.Item name="end" label="结束时间（较早表示次日）" rules={[{required:true}]}><Input placeholder="18:00" maxLength={5}/></Form.Item></Space><Form.Item name="timeZone" label="时区" rules={[{required:true}]}><Select options={['Asia/Shanghai','UTC','America/New_York'].map(value=>({value,label:value}))}/></Form.Item></>}
+        {useWindow&&<><Form.Item name="weekdays" label="允许开始的星期" rules={[{required:true,type:'array',min:1}]}><Select mode="multiple" options={dayOptions}/></Form.Item><Space><Form.Item name="start" label="开始时间" rules={[{required:true}]} getValueProps={v=>({value:v?dayjs(v,'HH:mm'):null})} getValueFromEvent={v=>(v?v.format('HH:mm'):'')}><TimePicker format="HH:mm" needConfirm={false}/></Form.Item><Form.Item name="end" label="结束时间（较早表示次日）" rules={[{required:true}]} getValueProps={v=>({value:v?dayjs(v,'HH:mm'):null})} getValueFromEvent={v=>(v?v.format('HH:mm'):'')}><TimePicker format="HH:mm" needConfirm={false}/></Form.Item></Space><Form.Item name="timeZone" label="时区" rules={[{required:true}]}><Select options={['Asia/Shanghai','UTC','America/New_York'].map(value=>({value,label:value}))}/></Form.Item></>}
         </div>
         {wizard&&wizardStep===3&&<>
           <Descriptions bordered size="small" column={1} title="确认扫描配置" items={[
             {key:'target',label:`实际目标（${selectedAssets.length} 台，各建一个任务）`,children:selectedAssets.length?selectedAssets.map(a=>`${a.address} · ${a.businessGroup}`).join('；'):'主机已不可用，请返回重新选择'},
             {key:'plan',label:'扫描方案',children:`${scanPlans.find(plan=>plan.id===selectedPlan)?.title??'自定义方案'}：TCP 探测 → 受限服务识别 → 只读 HTTP(S) 检查；SSH 采集依 Worker 档案和范围执行`},
             {key:'preset',label:'端口策略',children:presetLabels[portPreset]},
-            {key:'ports',label:`有效 TCP 端口预览（${portPreview?.effective.length??0} 个）`,children:<Typography.Paragraph style={{marginBottom:0,overflowWrap:'anywhere'}} ellipsis={{rows:3,expandable:true,symbol:'展开全部端口'}}>{portPreview?compressPorts(portPreview.effective)||'无':'当前策略不可用'}</Typography.Paragraph>},
+            {key:'ports',label:selectedAssets.length>1?`有效 TCP 端口预览（${selectedAssets.length} 台主机）`:`有效 TCP 端口预览（${portPreview?.effective.length??0} 个）`,children:selectedAssets.length>1
+              ?(portPreviews.length?<Space direction="vertical" size={4} style={{width:'100%'}}>{portPreviews.map(({asset,preview})=><Typography.Paragraph key={asset.id} style={{marginBottom:0,overflowWrap:'anywhere'}} ellipsis={{rows:2,expandable:true,symbol:'展开'}}><Typography.Text strong>{asset.address}</Typography.Text>（{preview.effective.length} 个）：{compressPorts(preview.effective)||'无'}</Typography.Paragraph>)}</Space>:'当前策略不可用')
+              :<Typography.Paragraph style={{marginBottom:0,overflowWrap:'anywhere'}} ellipsis={{rows:3,expandable:true,symbol:'展开全部端口'}}>{portPreview?compressPorts(portPreview.effective)||'无':'当前策略不可用'}</Typography.Paragraph>},
             {key:'intensity',label:'扫描强度',children:({gentle:'温和 · 较低并发和请求速率',standard:'标准',aggressive:'积极 · 连接数和目标负载较高'})[watchedValues?.intensity??'gentle']},
             {key:'system-exclusions',label:'系统排除',children:policy?showRanges(policy.exclusions):'策略不可用'},
-            {key:'asset-exclusions',label:'资产排除 / 隔离',children:`四层转发：${compressPorts(selectedAsset?.ports?.filter(port=>port.kind==='EXCLUDED_PROXY').map(port=>port.port))||'无'}；隔离：${compressPorts(selectedAsset?.quarantinedPorts)||'无'}`},
+            {key:'asset-exclusions',label:'资产排除 / 隔离',children:selectedAssets.length>1
+              ?<Space direction="vertical" size={4} style={{width:'100%'}}>{selectedAssets.map(asset=>{const proxy=compressPorts(asset.ports?.filter(port=>port.kind==='EXCLUDED_PROXY').map(port=>port.port))||'无';const skipped=compressPorts(asset.skippedPorts)||'无';const quarantined=compressPorts(asset.quarantinedPorts)||'无';return <div key={asset.id}><Typography.Text strong>{asset.address}</Typography.Text>：四层转发 {proxy}；跳过 {skipped}；隔离 {quarantined}</div>;})}</Space>
+              :`四层转发：${compressPorts(selectedAsset?.ports?.filter(port=>port.kind==='EXCLUDED_PROXY').map(port=>port.port))||'无'}；跳过：${compressPorts(selectedAsset?.skippedPorts)||'无'}；隔离：${compressPorts(selectedAsset?.quarantinedPorts)||'无'}`},
             {key:'task-exclusions',label:'任务排除',children:watchedValues?.portExclusions?.trim()||'无'},
             {key:'rules',label:'自定义漏洞规则',children:watchedValues?.customRuleIds?.length?watchedValues.customRuleIds.map(id=>customRules.find(rule=>rule.id===id)?.name??id).join('、'):'全部启用规则'},
             {key:'execution',label:'执行方式',children:'立即入队，遵守执行时间窗'},
@@ -186,7 +190,7 @@ export const TaskCreateModal:React.FC<{
           ]}/>
           <Alert style={{marginTop:16}} type="info" showIcon message="端口预览根据当前系统策略、登记端口、排除项和隔离项计算；平台创建时重新校验并冻结实际范围。全端口提交仍需再次确认。"/>
         </>}
-        {(engine==='auto'||engine==='port-probe')&&<div hidden={wizard&&wizardStep!==3} style={{marginTop:16}}><Form.Item name="opsApproved" valuePropName="checked" rules={[{validator:(_,value)=>value?Promise.resolve():Promise.reject(new Error('请确认运维授权和四层转发排除情况'))}]}><Checkbox>我已获得运维对这台主机和所选 TCP 端口范围的探测授权，并已排除已知的 Nginx 四层转发端口</Checkbox></Form.Item></div>}
+        {(engine==='auto'||engine==='port-probe')&&<div hidden={wizard&&wizardStep!==3} style={{marginTop:16}}><Form.Item name="opsApproved" valuePropName="checked" rules={[{validator:(_,value)=>value?Promise.resolve():Promise.reject(new Error('请确认运维授权和四层转发排除情况'))}]}><Checkbox>我已获得运维对{selectedAssets.length>1?`所选 ${selectedAssets.length} 台主机`:'这台主机'}和所选 TCP 端口范围的探测授权，并已排除已知的 Nginx 四层转发端口</Checkbox></Form.Item></div>}
       </Form>
     </Modal>
   </>;

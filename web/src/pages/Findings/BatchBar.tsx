@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Input, message, Modal, Select, Space, Typography } from 'antd';
+import { Button, DatePicker, Input, message, Modal, Select, Space, Typography } from 'antd';
+import dayjs from 'dayjs';
 import { errorMessage } from '../../api/client';
 import { batchAssignFindings, batchFindingDisposition, fetchFindingAssignees } from '../../api/runtime';
+import { findingStatusMeta } from '../../components/Semantic';
 import { useAppTheme } from '../../context/ThemeContext';
 import { FindingSelection, batchAssignmentSelectionChanged, batchSelectionChanged, batchTransitionAllowed } from './batch';
 import { acceptanceInput } from './disposition';
@@ -62,8 +64,10 @@ export const BatchBar: React.FC<{
       message.success(`已批量指派 ${result.updated} 项并记录审计`);
     }catch(e){message.error(`${errorMessage(e)}；整批未保存，请核对当前指派状态后重试`)}finally{setBatchAssignSaving(false)}
   };
+  if (selection.length === 0 && !batchOpen && !batchAssignOpen) return null;
+  const statusLabel = (status: FindingStatus) => findingStatusMeta[status]?.label ?? status;
   return <>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '12px 20px', borderTop: `1px solid ${palette.borderSubtle}`, borderBottom: `1px solid ${palette.borderSubtle}`, background: selection.length ? palette.bgElevated : undefined }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '12px 20px', borderTop: `1px solid ${palette.borderSubtle}`, borderBottom: `1px solid ${palette.borderSubtle}`, background: palette.bgElevated }}>
       <Text>已选择 {selection.length} 项（最多 100 项，包含其他分页和筛选中的已选项）</Text>
       <Select aria-label="批量处置状态" value={batchStatus} disabled={batchSaving} onChange={setBatchStatus} style={{width:150}} options={[
         {value:'IN_PROGRESS',label:'标记修复中'}, {value:'FALSE_POSITIVE',label:'标记误报'}, {value:'ACCEPTED_RISK',label:'接受风险'}, {value:'OPEN',label:'恢复待处理'},
@@ -78,11 +82,11 @@ export const BatchBar: React.FC<{
     </div>
     <Modal title="确认批量处置" open={batchOpen} onCancel={()=>{if(!batchSaving)setBatchOpen(false)}} onOk={()=>void saveBatch()} confirmLoading={batchSaving} okText="确认保存" cancelText="取消" okButtonProps={{disabled:!batchAllowed}} cancelButtonProps={{disabled:batchSaving}} closable={!batchSaving} maskClosable={!batchSaving}>
       <Space direction="vertical" style={{width:'100%'}}>
-        <Text>将以下 {selection.length} 项统一更新为 {batchStatus}。任一记录状态发生变化或不允许流转时，整批不保存。</Text>
-        <div style={{maxHeight:180,overflowY:'auto',overflowWrap:'anywhere'}}>{selection.map(item=><div key={item.id}><Text code>{item.id}</Text> · {item.expectedStatus}</div>)}</div>
+        <Text>将以下 {selection.length} 项统一更新为「{statusLabel(batchStatus)}」。任一记录状态发生变化或不允许流转时，整批不保存。</Text>
+        <div style={{maxHeight:180,overflowY:'auto',overflowWrap:'anywhere'}}>{selection.map(item=><div key={item.id}><Text code>{item.id}</Text> · {statusLabel(item.expectedStatus)}</div>)}</div>
         {batchStatus==='ACCEPTED_RISK'&&<>
           <Input.TextArea aria-label="批量接受风险原因" placeholder="统一接受原因（1–500 UTF-8 字节）" value={batchReason} onChange={e=>setBatchReason(e.target.value)} disabled={batchSaving}/>
-          <Input aria-label="批量接受风险到期时间" type="datetime-local" value={batchUntil} onChange={e=>setBatchUntil(e.target.value)} disabled={batchSaving}/>
+          <DatePicker aria-label="批量接受风险到期时间" showTime format="YYYY-MM-DD HH:mm" style={{ width: '100%' }} value={batchUntil ? dayjs(batchUntil) : null} onChange={value => setBatchUntil(value ? value.toISOString() : '')} disabled={batchSaving} placeholder="选择到期时间（未来 365 天内）" />
         </>}
       </Space>
     </Modal>

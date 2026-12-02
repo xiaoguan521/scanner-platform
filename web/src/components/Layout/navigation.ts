@@ -21,17 +21,15 @@ export interface NavigationGroup {
 export const navigationGroups: readonly NavigationGroup[] = [
   { key: 'overview', label: '总览', defaultPath: '/', children: [{ key: '/', label: '态势总览' }] },
   { key: 'assets', label: '资产', defaultPath: '/assets', children: [{ key: '/assets', label: '资产列表' }, { key: '/business-groups', label: '业务组' }, { key: '/asset-import-history', label: '导入记录' }] },
-  { key: 'scans', label: '扫描', defaultPath: '/tasks', children: [{ key: '/tasks', label: '扫描任务与计划' }] },
-  { key: 'findings', label: '漏洞', defaultPath: '/findings', children: [{ key: '/findings', label: '漏洞列表' }] },
+  { key: 'scans', label: '扫描', defaultPath: '/tasks', children: [{ key: '/tasks', label: '扫描任务与计划' }, { key: '/scopes', label: '授权范围' }] },
+  { key: 'findings', label: '漏洞', defaultPath: '/findings', children: [{ key: '/findings', label: '漏洞列表' }, { key: '/knowledge', label: '漏洞知识库' }] },
   { key: 'reports', label: '报告', defaultPath: '/reports', children: [{ key: '/reports', label: '报告中心' }] },
   {
     key: 'system',
     label: '系统',
-    defaultPath: '/scopes',
+    defaultPath: '/nodes',
     children: [
-      { key: '/scopes', label: '授权范围' },
       { key: '/nodes', label: '节点与规则库' },
-      { key: '/knowledge', label: '漏洞知识库' },
       { key: '/users', label: '用户与角色', roles: ['admin'] },
       { key: '/audit', label: '审计日志', roles: ['admin'] },
       { key: '/settings', label: '系统设置', roles: ['admin'] },
