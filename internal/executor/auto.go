@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"scanner-platform/internal/baseline"
+	"scanner-platform/internal/compliance"
 	"scanner-platform/internal/portprobe"
 	"scanner-platform/internal/taskflow"
 )
@@ -192,7 +194,13 @@ func (r *Runner) AutoScan(ctx context.Context, task taskflow.Task) (taskflow.Aut
 		if collectErr == nil && rootfsPath != "" {
 			defer cleanup()
 			if path, err := localInput(r.InputsDir, rootfsPath, "rootfs"); err == nil {
-				result.AssetProfile = profileFromRootfs(path)
+				profile := profileFromRootfs(path)
+				profile.RuntimeServices = runtimeServices
+				result.AssetProfile = profile
+				if hostFindings := baseline.AuditRootfsConfig(path, task.Chunks[0].Targets[0], sshPort); len(hostFindings) > 0 {
+					markEngine(baseline.HostBaselineEngine)
+					result.Findings = append(result.Findings, hostFindings...)
+				}
 			}
 			trivyReady := false
 			for _, engine := range r.Status() {
@@ -226,6 +234,7 @@ func (r *Runner) AutoScan(ctx context.Context, task taskflow.Task) (taskflow.Aut
 					for i := range findings {
 						findings[i].Target = net.JoinHostPort(host, strconv.Itoa(sshPort))
 					}
+					findings = correlateTrivyFindings(findings, result.Services, result.AssetProfile.RuntimeServices)
 					result.Findings = append(result.Findings, findings...)
 					result.SystemStatus = taskflow.SystemScanCompleted
 				}
@@ -252,6 +261,7 @@ func (r *Runner) AutoScan(ctx context.Context, task taskflow.Task) (taskflow.Aut
 			break
 		}
 	}
+	result.Findings = compliance.EnrichDetections(result.Findings)
 	result.RulesExecuted = len(result.ExecutedEngines) > 0
 	result.CompletedFully = autoScanCompleted(result) && !httpScanFailed
 	return result, nil
