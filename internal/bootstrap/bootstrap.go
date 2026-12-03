@@ -188,6 +188,9 @@ func serveDevAPI(ctx context.Context, role, addr string, handler http.Handler) e
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: api.DevelopmentReadHeaderTimeout,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	stopped := make(chan struct{})
 	go func() {

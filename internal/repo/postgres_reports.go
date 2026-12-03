@@ -173,7 +173,7 @@ func (s *PostgresReportStore) CreateReport(ctx context.Context, input reporting.
 		ID: "report-" + rand.Text(), Name: snapshot.Name, TemplateID: input.TemplateID,
 		Format: input.Format, Scope: input.Scope, Status: "QUEUED", CreatedBy: actor,
 		CreatedAt: snapshot.CreatedAt, SnapshotVersion: snapshot.SchemaVersion,
-		SnapshotID: snapshot.ID, FileName: snapshot.Name + "." + input.Format,
+		SnapshotID: snapshot.ID, FileName: snapshot.Name + "." + reporting.FileExtension(input.Format),
 	}
 	jobData, err := json.Marshal(job)
 	if err != nil {
@@ -432,7 +432,7 @@ func (s *PostgresReportStore) CreateReportFormat(ctx context.Context, id, format
 	job := reporting.Job{ID: "report-" + rand.Text(), Name: source.Name,
 		TemplateID: source.TemplateID, Format: format, Scope: source.Scope, Status: "QUEUED",
 		CreatedBy: actor, CreatedAt: now, SnapshotVersion: source.SnapshotVersion,
-		SnapshotID: source.SnapshotID, FileName: source.Name + "." + format}
+		SnapshotID: source.SnapshotID, FileName: source.Name + "." + reporting.FileExtension(format)}
 	data, err := json.Marshal(job)
 	if err != nil {
 		return job, fmt.Errorf("encode postgres report format: %w", err)

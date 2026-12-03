@@ -6,7 +6,7 @@ ifeq ($(GOOS),windows)
 EXE_EXT := .exe
 endif
 
-.PHONY: build portable test lint verify-flags verify-deploy test-lab test-fence-lab web-install web-dev web-build dev dev-postgres test-local test-browser engines engines-zap engines-java test-engines-local migrate-postgres
+.PHONY: build portable test lint verify-flags verify-deploy init-prod deploy-prod test-lab test-fence-lab web-install web-dev web-build dev dev-postgres test-local test-browser engines engines-zap engines-java test-engines-local migrate-postgres
 
 dev:
 	bash scripts/dev.sh
@@ -45,7 +45,7 @@ portable: web-build
 
 test:
 	$(GO) test -race ./...
-	PYTHONPATH=scripts python3 -m unittest scripts.test_collect_linux_inputs scripts.test_install_engines scripts.test_verify_compose_security scripts.test_workflow_contracts scripts.test_curate_nuclei_templates
+	PYTHONPATH=scripts python3 -m unittest scripts.test_collect_linux_inputs scripts.test_install_engines scripts.test_verify_compose_security scripts.test_workflow_contracts scripts.test_curate_nuclei_templates scripts.test_deploy_scripts
 
 lint:
 	@command -v $(GOFMT) >/dev/null 2>&1 || { echo 'gofmt unavailable' >&2; exit 1; }
@@ -73,6 +73,12 @@ verify-flags:
 verify-deploy:
 	@test -n "$${DEPLOY_COMPOSE_FILE:-}" || { printf '%s\n' 'Set DEPLOY_COMPOSE_FILE to the deployment Compose file to validate.' >&2; exit 2; }
 	python3 scripts/verify_compose_security.py "$${DEPLOY_COMPOSE_FILE}"
+
+init-prod: build
+	bash scripts/deploy/init-production.sh
+
+deploy-prod:
+	bash scripts/deploy/compose-up.sh
 
 engines-java:
 	mkdir -p dist

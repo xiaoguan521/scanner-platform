@@ -47,7 +47,7 @@ func NormalizeReportListQuery(in ReportListQuery) (ReportListQuery, error) {
 	if in.Status != "" && !oneOf(in.Status, "QUEUED", "GENERATING", "READY", "FAILED") {
 		return ReportListQuery{}, ErrInvalidReportListQuery
 	}
-	if in.Format != "" && !oneOf(in.Format, "html", "xlsx", "docx", "csv", "json", "pdf") {
+	if in.Format != "" && !oneOf(in.Format, "html", "xlsx", "docx", "csv", "json", "pdf", "sbom") {
 		return ReportListQuery{}, ErrInvalidReportListQuery
 	}
 	if strings.HasPrefix(in.Sort, "+") {

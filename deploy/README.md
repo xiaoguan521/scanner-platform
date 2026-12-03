@@ -138,9 +138,17 @@ cp deploy/production.env.example production.env
 chmod 600 production.env
 ```
 
-### 4.1 Compose secrets
+### 4.1 一键生成 Compose secrets 与初始化
 
-在 `deploy/secrets/` 创建以下 owner-managed 文件：
+可使用自动化脚本一次生成 CA、Server/Worker/Updater mTLS 证书、节点令牌、随机 PostgreSQL 凭据和 `production.env` 模板（全部以 `0700`/`0600` 写入，不输出敏感内容）：
+
+```bash
+./scripts/deploy/init-production.sh --generate-rule-key
+# 或指定已有签名公钥：
+# ./scripts/deploy/init-production.sh --rule-public-key /path/to/bundle-public-key.pem
+```
+
+脚本会在 `deploy/secrets/` 生成以下 owner-managed 文件：
 
 | 文件 | 用途 |
 | --- | --- |
@@ -177,9 +185,17 @@ docker compose --env-file ./production.env \
 
 门禁会拒绝：缺失或非 digest 镜像、`build:`、host namespace、`privileged`、危险 capability、Worker 可写规则目录、Worker/Updater/PostgreSQL 宿主端口发布、明文敏感环境变量、缺少显式网络和非 owner-managed secret。
 
-### 4.3 首次启动顺序
+### 4.3 一键静态校验与首次启动顺序
 
-生产 Compose 文件使用 PostgreSQL 服务名作为网络内地址。建议按以下顺序执行：
+替换好 `production.env` 中的四个 `@sha256:...` digest 后，可直接运行编排脚本完成静态门禁校验、PostgreSQL 启动与健康等待、数据库迁移、管理员初始化及服务就绪检查：
+
+```bash
+./scripts/deploy/compose-up.sh --init-admin admin
+```
+
+如需仅校验静态安全门禁与权限（不启动容器）：`./scripts/deploy/compose-up.sh --check-only`。
+
+如需手工分步执行，生产 Compose 文件使用 PostgreSQL 服务名作为网络内地址，按以下顺序执行：
 
 ```bash
 # 先启动数据库并等待健康检查

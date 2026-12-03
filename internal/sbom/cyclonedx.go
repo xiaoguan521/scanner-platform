@@ -48,6 +48,115 @@ type Property struct {
 	Value string `json:"value"`
 }
 
+// ObservedComponent describes a software package, middleware, or network
+// service discovered during scanning when a full dpkg status snapshot is not
+// persisted.
+type ObservedComponent struct {
+	Type      string
+	Name      string
+	Version   string
+	Ecosystem string
+	Asset     string
+}
+
+// BuildFromObservations builds a deterministic CycloneDX 1.5 document from
+// observed packages/services and runtime container inventory.
+func BuildFromObservations(subjectName string, observed []ObservedComponent, runtimeServices []inventory.RuntimeService, generatedAt time.Time) Document {
+	if generatedAt.IsZero() {
+		generatedAt = time.Now().UTC()
+	}
+	if strings.TrimSpace(subjectName) == "" {
+		subjectName = "scanner-scope"
+	}
+
+	seen := map[string]bool{}
+	components := make([]Component, 0, len(observed)+len(runtimeServices))
+	for _, item := range observed {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		typ := strings.TrimSpace(item.Type)
+		if typ == "" {
+			typ = "library"
+		}
+		ver := strings.TrimSpace(item.Version)
+		eco := strings.ToLower(strings.TrimSpace(item.Ecosystem))
+		key := typ + "\x00" + eco + "\x00" + strings.ToLower(name) + "\x00" + ver
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		comp := Component{
+			Type:    typ,
+			Name:    name,
+			Version: ver,
+		}
+		if eco != "" && ver != "" {
+			comp.PURL = fmt.Sprintf("pkg:%s/%s@%s", url.PathEscape(eco), url.PathEscape(name), url.PathEscape(ver))
+			comp.BOMRef = comp.PURL
+		} else {
+			comp.BOMRef = fmt.Sprintf("%s:%s@%s", typ, name, ver)
+		}
+		if eco != "" {
+			comp.Properties = append(comp.Properties, Property{Name: "scanner:ecosystem", Value: eco})
+		}
+		if asset := strings.TrimSpace(item.Asset); asset != "" {
+			comp.Properties = append(comp.Properties, Property{Name: "scanner:asset", Value: asset})
+		}
+		components = append(components, comp)
+	}
+
+	seenContainers := map[string]bool{}
+	for _, rs := range runtimeServices {
+		if rs.Manager != "container" || strings.TrimSpace(rs.Image) == "" {
+			continue
+		}
+		key := rs.Runtime + "\x00" + rs.Name + "\x00" + rs.Image
+		if seenContainers[key] {
+			continue
+		}
+		seenContainers[key] = true
+		components = append(components, Component{
+			BOMRef: fmt.Sprintf("container:%s/%s", rs.Runtime, rs.Name),
+			Type:   "container",
+			Name:   rs.Image,
+			Properties: []Property{
+				{Name: "scanner:container-name", Value: rs.Name},
+				{Name: "scanner:container-runtime", Value: rs.Runtime},
+				{Name: "scanner:container-state", Value: rs.State},
+			},
+		})
+	}
+
+	sort.Slice(components, func(i, j int) bool {
+		if components[i].Type != components[j].Type {
+			return components[i].Type < components[j].Type
+		}
+		if components[i].Name != components[j].Name {
+			return components[i].Name < components[j].Name
+		}
+		if components[i].Version != components[j].Version {
+			return components[i].Version < components[j].Version
+		}
+		return components[i].BOMRef < components[j].BOMRef
+	})
+
+	return Document{
+		BOMFormat:   BOMFormat,
+		SpecVersion: SpecVersion,
+		Version:     1,
+		Metadata: Metadata{
+			Timestamp: generatedAt.UTC().Format(time.RFC3339),
+			Component: &Component{
+				Type: "device",
+				Name: subjectName,
+			},
+		},
+		Components: components,
+	}
+}
+
 // BuildFromDebianPackages creates a deterministic CycloneDX 1.5 document from
 // parsed dpkg packages and optional runtime container observations.
 func BuildFromDebianPackages(assetName, distro string, pkgs []baseline.Package, runtimeServices []inventory.RuntimeService, generatedAt time.Time) Document {

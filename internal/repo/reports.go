@@ -140,7 +140,7 @@ func (s *RuntimeStore) CreateReport(ctx context.Context, input reporting.Request
 	if _, err := tx.ExecContext(ctx, `INSERT INTO report_snapshots(id,schema_version,data) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING`, snap.ID, snap.SchemaVersion, string(data)); err != nil {
 		return job, err
 	}
-	job = reporting.Job{ID: "report-" + rand.Text(), Name: snap.Name, TemplateID: input.TemplateID, Format: input.Format, Scope: input.Scope, Status: "QUEUED", CreatedBy: actor, CreatedAt: snap.CreatedAt, SnapshotVersion: snap.SchemaVersion, SnapshotID: snap.ID, FileName: snap.Name + "." + input.Format}
+	job = reporting.Job{ID: "report-" + rand.Text(), Name: snap.Name, TemplateID: input.TemplateID, Format: input.Format, Scope: input.Scope, Status: "QUEUED", CreatedBy: actor, CreatedAt: snap.CreatedAt, SnapshotVersion: snap.SchemaVersion, SnapshotID: snap.ID, FileName: snap.Name + "." + reporting.FileExtension(input.Format)}
 	encoded, _ := json.Marshal(job)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO report_jobs(id,status,created_at,snapshot_id,data) VALUES (?,?,?,?,?)`, job.ID, job.Status, job.CreatedAt.Format(time.RFC3339Nano), snap.ID, string(encoded)); err != nil {
 		return job, err
@@ -592,7 +592,7 @@ func (s *RuntimeStore) CreateReportFormat(ctx context.Context, id, format, actor
 	if pending >= 100 {
 		return job, fmt.Errorf("%w: 报告队列已满，请等待当前任务完成", reporting.ErrInvalid)
 	}
-	job = reporting.Job{ID: "report-" + rand.Text(), Name: source.Name, TemplateID: source.TemplateID, Format: format, Scope: source.Scope, Status: "QUEUED", CreatedBy: actor, CreatedAt: time.Now().UTC(), SnapshotVersion: source.SnapshotVersion, SnapshotID: source.SnapshotID, FileName: source.Name + "." + format}
+	job = reporting.Job{ID: "report-" + rand.Text(), Name: source.Name, TemplateID: source.TemplateID, Format: format, Scope: source.Scope, Status: "QUEUED", CreatedBy: actor, CreatedAt: time.Now().UTC(), SnapshotVersion: source.SnapshotVersion, SnapshotID: source.SnapshotID, FileName: source.Name + "." + reporting.FileExtension(format)}
 	data, err := json.Marshal(job)
 	if err != nil {
 		return job, err

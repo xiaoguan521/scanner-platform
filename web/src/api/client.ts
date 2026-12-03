@@ -172,6 +172,7 @@ export const apiClient = {
     if(options.search?.trim())params.set('q',options.search.trim());
     return requestJSON<PagedListResponse<T>>('/api/v1/rules?'+params.toString(),'GET',undefined,signal);
   },
+  ruleUpdatePolicy(signal?:AbortSignal) { return requestJSON<import('../types').RuleUpdatePolicy>('/api/v1/rule-update-policy','GET',undefined,signal); },
   ruleJobsPage<T>(page:number,pageSize:number,options:{search?:string;status?:string;kind?:string;sort?:string}={},signal?:AbortSignal) {
     const params=new URLSearchParams({page:String(page),page_size:String(pageSize),sort:options.sort??'-created_at'});
     if(options.search?.trim())params.set('q',options.search.trim());

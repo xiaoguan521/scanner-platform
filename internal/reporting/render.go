@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"scanner-platform/internal/inventory"
+	"scanner-platform/internal/sbom"
 )
 
 func ValidateTemplate(t Template) error {
@@ -80,9 +83,64 @@ func Render(ctx context.Context, w io.Writer, s Snapshot, format string) error {
 		return renderJSON(bw, s)
 	case "pdf":
 		return renderPDF(bw, s)
+	case "sbom":
+		return renderSBOM(bw, s)
 	default:
 		return ErrInvalid
 	}
+}
+
+// renderSBOM emits a deterministic CycloneDX 1.5 JSON document from the
+// frozen report snapshot's observed software packages, network services, and
+// runtime containers.
+func renderSBOM(w io.Writer, s Snapshot) error {
+	var observed []sbom.ObservedComponent
+	var runtimeServices []inventory.RuntimeService
+	for _, a := range s.Assets {
+		runtimeServices = append(runtimeServices, a.RuntimeServices...)
+		for _, svc := range a.Services {
+			name := strings.TrimSpace(svc.Software)
+			if name == "" {
+				name = strings.TrimSpace(svc.ServiceName)
+			}
+			if name == "" {
+				continue
+			}
+			observed = append(observed, sbom.ObservedComponent{
+				Type:    "application",
+				Name:    name,
+				Version: svc.Version,
+				Asset:   a.Address,
+			})
+		}
+	}
+	for _, f := range s.Findings {
+		if strings.TrimSpace(f.Package) != "" {
+			observed = append(observed, sbom.ObservedComponent{
+				Type:      "library",
+				Name:      f.Package,
+				Version:   f.InstalledVersion,
+				Ecosystem: "generic",
+				Asset:     f.AssetAddress,
+			})
+		} else if strings.TrimSpace(f.Component) != "" {
+			observed = append(observed, sbom.ObservedComponent{
+				Type:    "application",
+				Name:    f.Component,
+				Version: f.InstalledVersion,
+				Asset:   f.AssetAddress,
+			})
+		}
+	}
+	doc := sbom.BuildFromObservations(s.Name, observed, runtimeServices, s.CreatedAt)
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := write(w, string(data)); err != nil {
+		return err
+	}
+	return write(w, "\n")
 }
 
 // renderJSON writes the complete immutable snapshot for machine processing.

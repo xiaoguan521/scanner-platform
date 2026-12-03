@@ -69,6 +69,7 @@ type Job struct {
 	ExpectedSHA256 string `json:"expectedSha256,omitempty"`
 	Version        string `json:"version,omitempty"`
 	Rollback       bool   `json:"rollback"`
+	AutoActivate   bool   `json:"autoActivate,omitempty"`
 	Message        string `json:"message"`
 	CreatedAt      string `json:"createdAt"`
 	CompletedAt    string `json:"completedAt"`

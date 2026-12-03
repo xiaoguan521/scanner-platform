@@ -1,6 +1,6 @@
 import { requestBlob, requestJSON } from './client';
 import { toApiError } from './errors';
-import type { ScanPlan, ScanPlanInput, ScanTask, TaskInput, Schedule, ScheduleRun, Finding, FindingEvent, FindingAssignee, FindingAssignmentEvent, FindingNote, FindingRetest, RuleJob, CustomRule, KnowledgeEntry, TaskLog } from '../types';
+import type { ScanPlan, ScanPlanInput, ScanTask, TaskInput, Schedule, ScheduleRun, Finding, FindingEvent, FindingAssignee, FindingAssignmentEvent, FindingNote, FindingRetest, RuleJob, RuleUpdatePolicy, CustomRule, KnowledgeEntry, TaskLog } from '../types';
 
 export const createTask = (input:TaskInput) => requestJSON<ScanTask>('/api/v1/tasks','POST',input);
 export const createScanPlan = (input:ScanPlanInput) => requestJSON<ScanPlan>('/api/v1/scan-plans','POST',input);
@@ -14,7 +14,7 @@ export const restoreTask = (id:string) => requestJSON('/api/v1/tasks/'+encodeURI
 export const deleteTask = (id:string) => requestJSON<{status:string}>('/api/v1/tasks/'+encodeURIComponent(id),'DELETE');
 export const fetchTask = (id:string, signal?:AbortSignal) => requestJSON<ScanTask>('/api/v1/tasks/'+encodeURIComponent(id),'GET',undefined,signal);
 export const fetchTaskLogs = (id:string, signal?:AbortSignal) => requestJSON<{items:TaskLog[];total:number}>('/api/v1/tasks/'+encodeURIComponent(id)+'/logs','GET',undefined,signal);
-export const exportTask = (id:string, format:'json'|'csv', signal?:AbortSignal) => requestBlob('/api/v1/tasks/'+encodeURIComponent(id)+'/export?format='+format, signal, format==='csv'?'text/csv':'application/json');
+export const exportTask = (id:string, format:'json'|'csv'|'sbom', signal?:AbortSignal) => requestBlob('/api/v1/tasks/'+encodeURIComponent(id)+'/export?format='+format, signal, format==='csv'?'text/csv':format==='sbom'?'application/vnd.cyclonedx+json':'application/json');
 export const saveSchedule = (input: Omit<Schedule,'id'|'enabled'|'lastTaskId'|'lastError'|'createdBy'>) => requestJSON<Schedule>('/api/v1/schedules','POST',input);
 export const updateSchedule = (id:string,input: Omit<Schedule,'id'|'enabled'|'lastTaskId'|'lastError'|'createdBy'>) => requestJSON<Schedule>('/api/v1/schedules/'+encodeURIComponent(id),'PUT',input);
 export const deleteSchedule = (id:string) => requestJSON<{status:string}>('/api/v1/schedules/'+encodeURIComponent(id),'DELETE');
@@ -28,6 +28,8 @@ export const updateCustomRule = (id:string,input:Omit<CustomRule,'template'>) =>
 export const deleteCustomRule = (id:string) => requestJSON<{status:string}>('/api/v1/custom-rules/'+encodeURIComponent(id),'DELETE');
 export const fetchRules = (url:string,expectedSha256:string) => requestJSON<RuleJob>('/api/v1/rules/fetch','POST',{url,expectedSha256});
 export const activateRules = (version:string,rollback:boolean) => requestJSON<RuleJob>('/api/v1/rules/'+encodeURIComponent(version)+'/activate','POST',{rollback});
+export const saveRuleUpdatePolicy = (policy:Pick<RuleUpdatePolicy,'enabled'|'feedUrl'|'intervalHours'|'autoActivate'>) => requestJSON<RuleUpdatePolicy>('/api/v1/rule-update-policy','PUT',policy);
+export const triggerRuleAutoUpdate = () => requestJSON<{job:RuleJob;policy:RuleUpdatePolicy}>('/api/v1/rule-update-policy/check','POST',{});
 export async function importRules(file:File):Promise<RuleJob> {
   if(file.size>256*1024*1024) throw new Error('ZIP 大小不能超过 256 MiB');
   const body=new FormData(); body.append('bundle',file);

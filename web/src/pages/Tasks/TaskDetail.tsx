@@ -49,12 +49,12 @@ export const TaskDetail: React.FC<{
   refreshing: boolean;
   error: string;
   canWrite: boolean;
-  exporting: 'json' | 'csv' | null;
+  exporting: 'json' | 'csv' | 'sbom' | null;
   progress: React.ReactNode;
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
-  onExport: (format: 'json' | 'csv') => void;
+  onExport: (format: 'json' | 'csv' | 'sbom') => void;
 }> = ({ task, logs, loading, refreshing, error, canWrite, exporting, progress, onPause, onResume, onStop, onExport }) => {
   const { palette } = useAppTheme();
   const muted = { color: palette.textSecondary };
@@ -113,6 +113,7 @@ export const TaskDetail: React.FC<{
           {!terminal && <Button danger disabled={!canWrite} onClick={onStop}>取消任务</Button>}
           <Button icon={<DownloadOutlined />} loading={exporting === 'json'} onClick={() => onExport('json')}>导出 JSON 结果</Button>
           <Button icon={<DownloadOutlined />} loading={exporting === 'csv'} onClick={() => onExport('csv')}>导出 CSV 结果</Button>
+          <Button icon={<DownloadOutlined />} loading={exporting === 'sbom'} onClick={() => onExport('sbom')}>导出 SBOM</Button>
           {task.findingCount > 0 && <Link to={`/findings?taskId=${encodeURIComponent(task.id)}`}><Button type="primary">查看本任务 {task.findingCount.toLocaleString()} 项发现</Button></Link>}
         </div>
         <span style={{ fontSize: 12, color: palette.textTertiary }}>导出包含稳定的任务与发现字段，不包含证据、凭据和原始引擎输出。</span>

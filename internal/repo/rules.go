@@ -11,7 +11,7 @@ import (
 )
 
 func (s *RuntimeStore) QueueRuleJob(ctx context.Context, job rules.Job, actor string) (rules.Job, error) {
-	if job.Kind != "IMPORT" && job.Kind != "FETCH" && job.Kind != "ACTIVATE" {
+	if job.Kind != "IMPORT" && job.Kind != "FETCH" && job.Kind != "ACTIVATE" && job.Kind != "CHECK_FEED" {
 		return job, ErrInvalidTask
 	}
 	if job.Kind == "IMPORT" && (len(job.Bundle) == 0 || len(job.Bundle) > rules.MaxArchive) {
@@ -19,6 +19,11 @@ func (s *RuntimeStore) QueueRuleJob(ctx context.Context, job rules.Job, actor st
 	}
 	if job.Kind == "FETCH" {
 		if err := rules.ValidateSource(job.URL, job.ExpectedSHA256); err != nil {
+			return job, ErrInvalidTask
+		}
+	}
+	if job.Kind == "CHECK_FEED" {
+		if err := rules.ValidateFeedURL(job.URL); err != nil {
 			return job, ErrInvalidTask
 		}
 	}
@@ -150,6 +155,16 @@ func (s *RuntimeStore) ReportRuleJob(ctx context.Context, report rules.Report) e
 	}
 	if report.Bundles != nil {
 		if err := syncRuleCatalog(ctx, tx, report.Bundles); err != nil {
+			return err
+		}
+	}
+	if job.Kind == "CHECK_FEED" {
+		policy, pErr := readSQLiteRuleUpdatePolicy(ctx, tx)
+		if pErr != nil {
+			return pErr
+		}
+		updated := applyRuleUpdateReport(policy, report, time.Now().UTC())
+		if err := writeSQLiteRuleUpdatePolicyTx(ctx, tx, updated); err != nil {
 			return err
 		}
 	}

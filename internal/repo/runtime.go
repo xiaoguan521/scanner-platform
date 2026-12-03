@@ -54,6 +54,8 @@ type RuntimeStore struct {
 	LeaseDuration     time.Duration
 	findingExpiryMu   sync.Mutex
 	nextFindingExpiry time.Time
+	ruleCheckMu       sync.Mutex
+	nextRuleCheck     time.Time
 }
 
 // RuntimeMode lets diagnostics identify the portable SQLite backend explicitly.

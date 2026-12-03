@@ -8,7 +8,7 @@ import (
 	"scanner-platform/internal/rules"
 )
 
-func registerRuleHandlers(mux *http.ServeMux, store repo.RuntimeBackend, ui func(bool, http.HandlerFunc) http.HandlerFunc, actor func(*http.Request) string) {
+func registerRuleHandlers(mux *http.ServeMux, store repo.RuntimeBackend, ui func(bool, http.HandlerFunc) http.HandlerFunc, admin func(http.HandlerFunc) http.HandlerFunc, actor func(*http.Request) string) {
 	mux.HandleFunc("GET /api/v1/custom-rules", ui(false, func(w http.ResponseWriter, r *http.Request) {
 		if query, paged, ok := parseCustomRuleListQuery(r); paged {
 			if !ok {
@@ -109,6 +109,32 @@ func registerRuleHandlers(mux *http.ServeMux, store repo.RuntimeBackend, ui func
 		items, err := store.ListRuleJobs(r.Context())
 		if !runtimeStoreError(w, err) {
 			runtimeJSON(w, 200, ListResponse[rules.Job]{Items: items, Total: len(items)})
+		}
+	}))
+	mux.HandleFunc("GET /api/v1/rule-update-policy", ui(false, func(w http.ResponseWriter, r *http.Request) {
+		policy, err := store.GetRuleUpdatePolicy(r.Context())
+		if !runtimeStoreError(w, err) {
+			runtimeJSON(w, http.StatusOK, policy)
+		}
+	}))
+	mux.HandleFunc("PUT /api/v1/rule-update-policy", admin(func(w http.ResponseWriter, r *http.Request) {
+		var body rules.UpdatePolicy
+		if !runtimeDecode(w, r, &body) {
+			return
+		}
+		saved, err := store.SaveRuleUpdatePolicy(r.Context(), body, actor(r))
+		if errors.Is(err, repo.ErrInvalidTask) {
+			bad(w, http.StatusBadRequest, "invalid_rule_update_policy")
+			return
+		}
+		if !runtimeStoreError(w, err) {
+			runtimeJSON(w, http.StatusOK, saved)
+		}
+	}))
+	mux.HandleFunc("POST /api/v1/rule-update-policy/check", ui(true, func(w http.ResponseWriter, r *http.Request) {
+		job, policy, err := store.TriggerRuleAutoUpdate(r.Context(), actor(r))
+		if !runtimeStoreError(w, err) {
+			runtimeJSON(w, http.StatusAccepted, map[string]any{"job": job, "policy": policy})
 		}
 	}))
 	mux.HandleFunc("POST /api/v1/rules/import", ui(true, func(w http.ResponseWriter, r *http.Request) {

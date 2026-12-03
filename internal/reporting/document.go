@@ -77,8 +77,22 @@ func newTable(title string, headers ...string) Table {
 	return Table{Title: title, Headers: headers, Rows: [][]string{}}
 }
 func isVulnerability(f Finding) bool { return f.RiskType == "system" || f.RiskType == "web" }
+func complianceSummary(identifiers map[string][]string) string {
+	var parts []string
+	if ids := identifiers["MLPS2.0"]; len(ids) > 0 {
+		parts = append(parts, "等保2.0: "+strings.Join(ids, ", "))
+	}
+	if ids := identifiers["CIS"]; len(ids) > 0 {
+		parts = append(parts, "CIS: "+strings.Join(ids, ", "))
+	}
+	if len(parts) == 0 {
+		return "未映射"
+	}
+	return strings.Join(parts, "；")
+}
+
 func findingTable(s Snapshot) Table {
-	t := newTable("漏洞详情", "资产", "风险等级", "标题", "平台编号 / CVE", "CNNVD", "CNVD", "Bugtraq", "风险端口", "风险类型", "漏洞分类", "检测方式", "置信度", "风险值", "组件", "风险描述", "风险影响", "解决方案", "风险举证", "参考资料", "状态", "内容语言")
+	t := newTable("漏洞详情", "资产", "风险等级", "标题", "平台编号 / CVE", "CNNVD", "CNVD", "Bugtraq", "合规映射", "风险端口", "风险类型", "漏洞分类", "检测方式", "置信度", "风险值", "组件", "风险描述", "风险影响", "解决方案", "风险举证", "参考资料", "状态", "内容语言")
 	for _, f := range s.Findings {
 		if !isVulnerability(f) {
 			continue
@@ -101,7 +115,7 @@ func findingTable(s Snapshot) Table {
 		if f.CVSSScore != nil {
 			score = strconv.FormatFloat(*f.CVSSScore, 'f', 1, 64)
 		}
-		t.Rows = append(t.Rows, []string{f.AssetAddress, Label(f.Severity), f.Title, text(id), text(strings.Join(f.Identifiers["cnnvd"], ", ")), text(strings.Join(f.Identifiers["cnvd"], ", ")), text(strings.Join(f.Identifiers["bugtraq"], ", ")), ports(f.Ports), Label(f.RiskType), text(f.VulnCategory), Label(f.DetectMethod), Label(f.Confidence), score, text(component), text(f.Description), text(f.Impact), text(f.Solution), text(f.Evidence), text(strings.Join(f.References, "\n")), text(f.Status), Label(text(f.ContentLanguage))})
+		t.Rows = append(t.Rows, []string{f.AssetAddress, Label(f.Severity), f.Title, text(id), text(strings.Join(f.Identifiers["cnnvd"], ", ")), text(strings.Join(f.Identifiers["cnvd"], ", ")), text(strings.Join(f.Identifiers["bugtraq"], ", ")), complianceSummary(f.Identifiers), ports(f.Ports), Label(f.RiskType), text(f.VulnCategory), Label(f.DetectMethod), Label(f.Confidence), score, text(component), text(f.Description), text(f.Impact), text(f.Solution), text(f.Evidence), text(strings.Join(f.References, "\n")), text(f.Status), Label(text(f.ContentLanguage))})
 	}
 	return t
 }
@@ -401,6 +415,20 @@ func BuildDocument(s Snapshot) Document {
 		}
 	}
 	sections[5].Paragraphs = []string{"弱口令：本次未启用该检测项。登录入口的等级只展示记录标签，不影响资产与总体漏洞等级。"}
+	complianceCounts := map[string]int{}
+	for _, f := range s.Findings {
+		if !isVulnerability(f) {
+			continue
+		}
+		for _, framework := range []string{"MLPS2.0", "CIS"} {
+			for _, control := range f.Identifiers[framework] {
+				complianceCounts[control]++
+			}
+		}
+	}
+	if len(complianceCounts) > 0 {
+		sections[5].Tables = append(sections[5].Tables, countsTable("合规控制项分布（等保 2.0 / CIS）", complianceCounts, 50))
+	}
 	details := findingTable(s)
 	for _, row := range details.Rows {
 		card := newTable(row[0]+" · "+row[2], "字段", "内容")

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { DataTable } from '../../components/DataState';
-import { Alert, Button, Descriptions, Form, Input, List, message, Modal, Select, Space, Tabs, Tag, Typography, Upload } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import { Alert, Button, Descriptions, Form, Input, InputNumber, List, message, Modal, Select, Space, Switch, Tabs, Tag, Typography, Upload } from 'antd';
+import { SyncOutlined, UploadOutlined } from '@ant-design/icons';
 import { apiClient, errorMessage } from '../../api/client';
 import { CollectionNotice } from '../../api/CollectionNotice';
 import { TitleWithHelp } from '../../components/HelpTip';
@@ -12,13 +12,14 @@ import { Mono, SeverityTag, StatCard, StatusPill, severityMeta } from '../../com
 import { AutoGrid, PageHeader, Panel } from '../../components/Page';
 import { useAppTheme } from '../../context/ThemeContext';
 import type { Tone } from '../../theme/palette';
-import { activateRules, createCustomRule, deleteCustomRule, fetchRules, importRules, updateCustomRule } from '../../api/runtime';
-import type { CustomRule, NodeCredential, NodeInfo, NodeLifecycle, NodeLifecycleEvent, RuleBundle, RuleJob } from '../../types';
+import { activateRules, createCustomRule, deleteCustomRule, fetchRules, importRules, saveRuleUpdatePolicy, triggerRuleAutoUpdate, updateCustomRule } from '../../api/runtime';
+import type { CustomRule, NodeCredential, NodeInfo, NodeLifecycle, NodeLifecycleEvent, RuleBundle, RuleJob, RuleUpdatePolicy } from '../../types';
 
 import { formatTime } from '../../utils/time';
 import { ScanPolicySettings } from './ScanPolicySettings';
 type CustomRuleForm={id:string;name:string;severity:CustomRule['severity'];description:string;matchType:CustomRule['matchType'];path:string;part:'header'|'body';valuesText:string;statusCodesText:string;enabled:boolean};
 type NodeRegistrationForm=Pick<NodeLifecycle,'id'|'kind'|'hostId'>;
+type RulePolicyForm=Pick<RuleUpdatePolicy,'enabled'|'feedUrl'|'intervalHours'|'autoActivate'>;
 const formatNodeTime=(value?:string)=>formatTime(value,'—');
 const lifecycleStatusLabel=(value:NodeLifecycle['status'])=>({REGISTERED:'已登记',ONLINE:'在线',OFFLINE:'离线',REVOKED:'已吊销'}[value]);
 const lifecycleEventLabel=(value:NodeLifecycleEvent['kind'])=>({REGISTERED:'登记',ONLINE:'上线',OFFLINE:'离线',RECOVERED:'恢复',REVOKED:'吊销'}[value]);
@@ -39,15 +40,18 @@ export const NodesPage:React.FC=()=>{
   const nodeList=useQuery(signal=>apiClient.nodesPage<NodeInfo>(nodePage,nodePageSize,{search:nodeSearch},signal),[nodePage,nodePageSize,nodeSearch],pollFor('nodes'));
   const ruleList=useQuery(signal=>apiClient.rulesPage<RuleBundle>(rulePage,rulePageSize,{search:ruleSearch},signal),[rulePage,rulePageSize,ruleSearch],pollFor('rules'));
   const jobList=useQuery(signal=>apiClient.ruleJobsPage<RuleJob>(jobPage,jobPageSize,{search:jobSearch,status:jobStatus,kind:jobKind},signal),[jobPage,jobPageSize,jobSearch,jobStatus,jobKind],pollFor('rules'));
+  const policyQuery=useQuery(signal=>apiClient.ruleUpdatePolicy(signal),[],pollFor('rules'));
   const customList=useQuery(signal=>apiClient.customRulesPage<CustomRule>(customPage,customPageSize,{search:customSearch,severity:customSeverity,enabled:customEnabled},signal),[customPage,customPageSize,customSearch,customSeverity,customEnabled],pollFor('custom'));
   const nodes=nodeList.data?.items??[];const nodeTotal=nodeList.data?.total??0;
   const bundles=ruleList.data?.items??[];const ruleTotal=ruleList.data?.total??0;
   const jobs=jobList.data?.items??[];const jobTotal=jobList.data?.total??0;
+  const rulePolicy=policyQuery.data??null;
   const customRules=customList.data?.items??[];const customTotal=customList.data?.total??0;
   const setCustomRules=(update:(previous:CustomRule[])=>CustomRule[])=>customList.setData(current=>current&&{...current,items:update(current.items)});
   const lists=[nodeList,ruleList,jobList,customList];
   const systemLoading=lists.some(list=>list.loading);const systemError=lists.find(list=>list.error)?.error??null;
   const [file,setFile]=useState<File|null>(null);const [busy,setBusy]=useState(false);const [fetchOpen,setFetchOpen]=useState(false);const [form]=Form.useForm();
+  const [policyOpen,setPolicyOpen]=useState(false);const [policyBusy,setPolicyBusy]=useState(false);const [policyForm]=Form.useForm<RulePolicyForm>();
   const [ruleOpen,setRuleOpen]=useState(false);const [editingRule,setEditingRule]=useState<CustomRule|null>(null);const [ruleForm]=Form.useForm<CustomRuleForm>();
   const [nodeRegisterOpen,setNodeRegisterOpen]=useState(false);const [nodeDetailsOpen,setNodeDetailsOpen]=useState(false);const [nodeDetail,setNodeDetail]=useState<NodeLifecycle|null>(null);const [nodeEvents,setNodeEvents]=useState<NodeLifecycleEvent[]>([]);const [nodeDetailLoading,setNodeDetailLoading]=useState(false);const [nodeBusy,setNodeBusy]=useState(false);const [nodeCredential,setNodeCredential]=useState<NodeCredential|null>(null);const [nodeCredentialOpen,setNodeCredentialOpen]=useState(false);const [nodeForm]=Form.useForm<NodeRegistrationForm>();
   const ruleMatchType=Form.useWatch('matchType',ruleForm)??'word';
@@ -71,12 +75,43 @@ export const NodesPage:React.FC=()=>{
     return {tone:'neutral',label:'未知'};
   };
   const fenceState=(status?:string):{tone:Tone;label:string}=>status==='ACTIVE'||status==='ENFORCED'?{tone:'ok',label:'已启用'}:status==='NOT_VERIFIED'?{tone:'warning',label:'未验证'}:{tone:'neutral',label:'未启用'};
-  const jobLabels:Record<string,string>={IMPORT:'离线导入',FETCH:'下载导入',ACTIVATE:'版本切换'};
+  const jobLabels:Record<string,string>={IMPORT:'离线导入',FETCH:'下载导入',ACTIVATE:'版本切换',CHECK_FEED:'自动检查更新'};
   const jobStates:Record<string,{tone:Tone;label:string}>={PENDING:{tone:'neutral',label:'排队中'},RUNNING:{tone:'running',label:'执行中'},COMPLETED:{tone:'ok',label:'已完成'},FAILED:{tone:'error',label:'失败'}};
+  const policyStatusMeta:Record<string,{tone:Tone;label:string}>={IDLE:{tone:'neutral',label:'未检查'},QUEUED:{tone:'running',label:'更新检查中'},UP_TO_DATE:{tone:'ok',label:'已是最新'},UPDATED:{tone:'ok',label:'已更新'},FAILED:{tone:'error',label:'上次检查失败'}};
   const engines=nodes.flatMap(n=>(n.engines??[]).map(e=>({...e,nodeId:n.id,online:n.status!=='OFFLINE'})));
   const onlineNodes=nodes.filter(node=>nodeState(node).tone==='ok'||nodeState(node).tone==='running').length;
   const readyEngines=engines.filter(e=>e.online&&e.ready).length;
   const currentBundle=bundles.find(bundle=>bundle.isCurrent);
+  const backupBundle=bundles.find(bundle=>bundle.isBackup);
+  const latestJob=jobs[0];
+  const updaterOnline=nodes.some(node=>node.kind==='updater'&&(nodeState(node).tone==='ok'||nodeState(node).tone==='running'));
+  const openPolicyModal=()=>{
+    policyForm.setFieldsValue({
+      enabled:rulePolicy?.enabled??false,
+      feedUrl:rulePolicy?.feedUrl??'',
+      intervalHours:rulePolicy?.intervalHours??24,
+      autoActivate:rulePolicy?.autoActivate??true,
+    });
+    setPolicyOpen(true);
+  };
+  const submitPolicy=async(values:RulePolicyForm)=>{
+    setPolicyBusy(true);
+    try{
+      const saved=await saveRuleUpdatePolicy(values);
+      policyQuery.setData(saved);
+      setPolicyOpen(false);
+      message.success(saved.enabled?'规则自动更新策略已保存并启用':'规则自动更新策略已保存');
+    }catch(e){message.error(errorMessage(e,'保存自动更新策略失败'));}finally{setPolicyBusy(false);}
+  };
+  const checkFeedNow=async()=>{
+    setPolicyBusy(true);
+    try{
+      const res=await triggerRuleAutoUpdate();
+      policyQuery.setData(res.policy);
+      jobList.reload();
+      message.success('已向 Updater 下发规则更新检查任务');
+    }catch(e){message.error(errorMessage(e,'触发规则检查失败'));}finally{setPolicyBusy(false);}
+  };
 
   const nodesTab=<div style={{display:'flex',flexDirection:'column',gap:16}}>
     <Panel flush title="节点心跳" extra={<Input aria-label="节点搜索" placeholder="搜索节点 ID、类型或主机 ID" allowClear value={nodeSearch} onChange={event=>setNodeSearch(event.target.value)} style={{width:240}}/>}>
@@ -98,7 +133,45 @@ export const NodesPage:React.FC=()=>{
     ]}/></Panel>
   </div>;
 
+  const policyState=policyStatusMeta[rulePolicy?.lastStatus??'IDLE']??{tone:'neutral' as Tone,label:rulePolicy?.lastStatus??'未知'};
   const rulesTab=<div style={{display:'flex',flexDirection:'column',gap:16}}>
+    <Panel title={<TitleWithHelp title="规则更新看板" helpTitle="规则目录与自动定时更新" help="Updater 是唯一写入规则目录的组件。启用自动定时更新后，Server 按设定周期排队 CHECK_FEED 任务，由 Updater 下载并校验 HTTPS 规则索引及签名压缩包，通过防回滚、SHA-256 和引擎兼容校验后方可在本地切换。"/>} extra={<Space wrap>
+      <Button disabled={!canAdmin} onClick={openPolicyModal}>配置自动更新</Button>
+      <Button type="primary" icon={<SyncOutlined/>} loading={policyBusy} disabled={!canWrite||!rulePolicy?.feedUrl} onClick={()=>void checkFeedNow()}>立即检查更新</Button>
+    </Space>}>
+      <AutoGrid min={220} gap={12}>
+        <StatCard
+          title="当前激活版本"
+          value={<Mono style={{fontSize:20}}>{currentBundle?.version??'尚未激活'}</Mono>}
+          footer={currentBundle
+            ?<Space size={4} wrap>
+              <StatusPill tone={currentBundle.signatureVerified?'ok':'warning'}>签名{currentBundle.signatureVerified?'已验证':'未验证'}</StatusPill>
+              <StatusPill tone={currentBundle.engineValidated?'ok':'neutral'}>兼容{currentBundle.engineValidated?'通过':'未验证'}</StatusPill>
+              {currentBundle.inUseByTasks>0&&<StatusPill tone="running">{currentBundle.inUseByTasks} 个任务使用中</StatusPill>}
+            </Space>
+            :'请先导入或准备签名规则包'}
+        />
+        <StatCard
+          title="自动定时更新"
+          value={<StatusPill tone={rulePolicy?.enabled?'ok':'neutral'}>{rulePolicy?.enabled?`每 ${rulePolicy.intervalHours} 小时`:'已停用'}</StatusPill>}
+          footer={<span style={small}>{rulePolicy?.feedUrl?`自动激活：${rulePolicy.autoActivate?'开启':'关闭（仅预下载）'}`:'未配置 HTTPS 更新源'}</span>}
+        />
+        <StatCard
+          title="最近更新检查"
+          value={<StatusPill tone={policyState.tone}>{policyState.label}</StatusPill>}
+          footer={<span style={small}>{rulePolicy?.lastCheckedAt?`上次 ${formatTime(rulePolicy.lastCheckedAt)}`:'尚未执行检查'}{rulePolicy?.enabled&&rulePolicy?.nextCheckAt?` · 下次 ${formatTime(rulePolicy.nextCheckAt)}`:''}</span>}
+        />
+        <StatCard
+          title="备用可回滚版本"
+          value={<Mono style={{fontSize:20}}>{backupBundle?.version??'暂无'}</Mono>}
+          footer={backupBundle
+            ?<Button type="link" size="small" style={{padding:0,height:'auto'}} disabled={!canWrite||!backupBundle.signatureVerified} onClick={()=>Modal.confirm({title:'显式回滚到 '+backupBundle.version+'？',content:'将切换本地规则指针并记录审计。当前不会启动扫描。',onOk:()=>run(()=>activateRules(backupBundle.version,true))})}>一键回滚到 {backupBundle.version}</Button>
+            :<span style={small}>{updaterOnline?'Updater 节点在线':'Updater 节点当前离线'}</span>}
+        />
+      </AutoGrid>
+      {rulePolicy?.lastStatus==='FAILED'&&rulePolicy.lastError&&<Alert style={{marginTop:12}} type="error" showIcon message="最近一次自动更新检查失败" description={rulePolicy.lastError}/>}
+      {latestJob&&(latestJob.status==='PENDING'||latestJob.status==='RUNNING')&&<Alert style={{marginTop:12}} type="info" showIcon message={`规则作业处理中：${jobLabels[latestJob.kind]??latestJob.kind}`} description={latestJob.version?`目标版本 ${latestJob.version}`:'等待 Updater 认领执行'}/>}
+    </Panel>
     <Panel flush title={<TitleWithHelp title="规则包版本" helpTitle="规则包验签与激活" help="只有 Updater 写入规则目录。外部规则包导入和激活需要受信任公钥验证签名，并检查文件 SHA-256；未验签的历史版本可查看，不能通过此页面激活。真实任务在执行前校验固定规则版本。"/>} extra={<Space wrap>
       <Input aria-label="规则包搜索" placeholder="搜索版本或渠道" allowClear value={ruleSearch} onChange={event=>setRuleSearch(event.target.value)} style={{width:180}}/>
       <Upload accept=".zip" maxCount={1} showUploadList={false} disabled={!canWrite} beforeUpload={selected=>{setFile(selected);return false;}}>
@@ -187,6 +260,15 @@ export const NodesPage:React.FC=()=>{
       <Form form={form} layout="vertical" onFinish={async(v:{url:string;expectedSha256:string})=>{if(await run(()=>fetchRules(v.url,v.expectedSha256))) setFetchOpen(false);}}>
         <Form.Item name="url" label="HTTPS ZIP 地址" rules={[{required:true,type:'url'}]} extra="不允许 URL 内携带账号、密码、查询参数；不自动发现规则源。"><Input placeholder="https://rules.example.com/bundle.zip"/></Form.Item>
         <Form.Item name="expectedSha256" label="ZIP 的 SHA-256" rules={[{required:true,pattern:/^[a-fA-F0-9]{64}$/,message:'请输入 64 位十六进制 SHA-256'}]}><Input maxLength={64}/></Form.Item>
+      </Form>
+    </Modal>
+    <Modal title="配置规则自动定时更新" open={policyOpen} onCancel={()=>setPolicyOpen(false)} onOk={()=>policyForm.submit()} confirmLoading={policyBusy} destroyOnClose>
+      <Alert type="info" showIcon message="只读拉取与验签门禁" description="自动更新只从明确配置的无凭据 HTTPS JSON 索引拉取签名 ZIP，下载后仍须通过 SHA-256、Ed25519 签名、引擎兼容矩阵及防回滚检查。" style={{marginBottom:16}}/>
+      <Form form={policyForm} layout="vertical" onFinish={submitPolicy} initialValues={{enabled:false,intervalHours:24,autoActivate:true}}>
+        <Form.Item name="enabled" label="启用自动定时更新" valuePropName="checked"><Switch/></Form.Item>
+        <Form.Item name="feedUrl" label="规则索引 HTTPS 地址" rules={[{type:'url',message:'请输入有效的 HTTPS URL'}]} extra="JSON 格式：{ version, url, sha256 } 或 { latest: { version, url, sha256 } }，不可带查询参数或凭据。"><Input placeholder="https://rules.example.com/index.json" maxLength={2048}/></Form.Item>
+        <Form.Item name="intervalHours" label="检查周期（小时）" rules={[{required:true,type:'number',min:1,max:720}]}><InputNumber min={1} max={720} style={{width:'100%'}}/></Form.Item>
+        <Form.Item name="autoActivate" label="验签与兼容性通过后自动激活" valuePropName="checked" extra="关闭时仅预下载到备用目录，需在看板或清册中手动激活。"><Switch/></Form.Item>
       </Form>
     </Modal>
     <Modal title={editingRule?'修改自定义规则':'新增自定义规则'} open={ruleOpen} onCancel={()=>{setRuleOpen(false);setEditingRule(null);ruleForm.resetFields();}} onOk={()=>ruleForm.submit()} confirmLoading={busy} destroyOnClose>

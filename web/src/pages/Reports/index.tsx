@@ -20,7 +20,7 @@ import type { ReportJob, ReportScope, ReportTemplate } from './types';
 
 const sections = { cover: '封面', overview: '综述', assets: '资产统计', 'asset-risks': '资产风险信息', 'asset-details': '资产详情', 'risk-statistics': '风险统计', 'risk-details': '风险详情', appendix: '附录' };
 const stateNames = { QUEUED: '排队中', GENERATING: '生成中', READY: '就绪', FAILED: '失败' };
-const formatNames = { html: 'HTML', xlsx: 'Excel', docx: 'Word', pdf: 'PDF', csv: 'CSV（漏洞明细）', json: 'JSON（完整快照）' };
+const formatNames = { html: 'HTML', xlsx: 'Excel', docx: 'Word', pdf: 'PDF', csv: 'CSV（漏洞明细）', json: 'JSON（完整快照）', sbom: 'CycloneDX SBOM' };
 const endpoint = '/api/v1/reports';
 const templatesEndpoint = '/api/v1/report-templates';
 
@@ -114,7 +114,7 @@ export const ReportsPage: React.FC = () => {
   const field = (label: string, control: React.ReactNode) => <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: palette.textTertiary, minWidth: 0 }}>{label}{control}</label>;
 
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-    <PageHeader title="报告中心" description="按范围冻结一份数据快照，再导出为 Excel、Word、PDF、HTML、CSV 或 JSON"
+    <PageHeader title="报告中心" description="按范围冻结一份数据快照，再导出为 Excel、Word、PDF、HTML、CSV、JSON 或 CycloneDX SBOM"
       extra={<Button icon={<SettingOutlined />} disabled={!canWrite || !selectedTemplate} onClick={editTemplate}>配置模板</Button>} />
     <CollectionNotice loading={assetsLoading || tasksLoading || reportLoading} error={assetsError || tasksError || error} hasData={jobs.length > 0 || templates.length > 0} />
 

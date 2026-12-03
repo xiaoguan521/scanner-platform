@@ -393,3 +393,51 @@ func TestWordReportUsesChaptersAndWritesNoneForEmptySections(t *testing.T) {
 		t.Fatal("Word report must use heading styles and shaded table headers")
 	}
 }
+
+func TestRenderSBOMAndComplianceMapping(t *testing.T) {
+	s := exampleSnapshot()
+	s.Findings[0].Package = "openssl"
+	s.Findings[0].InstalledVersion = "3.0.11"
+	s.Findings[0].Identifiers["MLPS2.0"] = []string{"MLPS2.0-8.1.4.5-c"}
+	s.Findings[0].Identifiers["CIS"] = []string{"CIS-1.9"}
+	s = Freeze(s)
+
+	if err := ValidateRequest(Request{Format: "sbom"}); err != nil {
+		t.Fatalf("sbom format must be valid: %v", err)
+	}
+	if got := FileExtension("sbom"); got != "cdx.json" {
+		t.Fatalf("expected cdx.json extension, got %q", got)
+	}
+
+	var buf bytes.Buffer
+	if err := Render(context.Background(), &buf, s, "sbom"); err != nil {
+		t.Fatalf("render sbom: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{`"bomFormat": "CycloneDX"`, `"specVersion": "1.5"`, `"openssl"`, `"example"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sbom output missing %q: %s", want, out)
+		}
+	}
+
+	doc := BuildDocument(s)
+	foundComplianceTable := false
+	for _, sec := range doc.Sections {
+		for _, tbl := range sec.Tables {
+			if strings.Contains(tbl.Title, "合规控制项分布") {
+				foundComplianceTable = true
+			}
+		}
+	}
+	if !foundComplianceTable {
+		t.Fatal("expected compliance distribution table in report document")
+	}
+
+	var csvBuf bytes.Buffer
+	if err := Render(context.Background(), &csvBuf, s, "csv"); err != nil {
+		t.Fatalf("render csv: %v", err)
+	}
+	if !strings.Contains(csvBuf.String(), "MLPS2.0-8.1.4.5-c") || !strings.Contains(csvBuf.String(), "CIS-1.9") {
+		t.Fatalf("csv report should include compliance mapping: %s", csvBuf.String())
+	}
+}

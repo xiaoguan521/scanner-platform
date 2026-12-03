@@ -393,7 +393,14 @@ func ServeServer(ctx context.Context, opts ServerOptions, stdout, stderr io.Writ
 	if nodeTokenRegistry != nil {
 		handler = api.NodeAuthMiddlewareWithRegistry(api.NodeLifecycleMiddleware(handler, store), nodeTokenRegistry)
 	}
-	server := &http.Server{Addr: opts.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{
+		Addr:              opts.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 	var nodeServer *http.Server
 	var nodeListener net.Listener
 	if opts.NodeListen != "" {
@@ -404,7 +411,16 @@ func ServeServer(ctx context.Context, opts ServerOptions, stdout, stderr io.Writ
 		}
 		nodeListener = tls.NewListener(listener, nodeTLSConfig)
 		nodeHandler := api.NodeProtocolHandler(api.NodeAuthMiddlewareWithRegistry(api.NodeLifecycleMiddleware(baseHandler, store), nodeTokenRegistry))
-		nodeServer = &http.Server{Addr: opts.NodeListen, Handler: nodeHandler, ReadHeaderTimeout: 5 * time.Second, TLSConfig: nodeTLSConfig}
+		nodeServer = &http.Server{
+			Addr:              opts.NodeListen,
+			Handler:           nodeHandler,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    1 << 20,
+			TLSConfig:         nodeTLSConfig,
+		}
 		go func() {
 			if err := nodeServer.Serve(nodeListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				slog.Error("node API stopped", "error", err)

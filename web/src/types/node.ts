@@ -61,8 +61,21 @@ export interface RuleBundle {
 export interface EngineStatus { name: string; version: string; installed: boolean; ready: boolean; message: string }
 
 export interface RuleJob {
-  id: string; kind: 'IMPORT'|'FETCH'|'ACTIVATE'; status: 'PENDING'|'RUNNING'|'COMPLETED'|'FAILED';
-  version: string; message: string; createdAt: string; completedAt: string;
+  id: string; kind: 'IMPORT'|'FETCH'|'ACTIVATE'|'CHECK_FEED'; status: 'PENDING'|'RUNNING'|'COMPLETED'|'FAILED';
+  version: string; message: string; createdAt: string; completedAt: string; autoActivate?: boolean;
+}
+
+export interface RuleUpdatePolicy {
+  enabled: boolean;
+  feedUrl: string;
+  intervalHours: number;
+  autoActivate: boolean;
+  lastCheckedAt?: string;
+  nextCheckAt?: string;
+  lastStatus?: 'IDLE' | 'QUEUED' | 'UP_TO_DATE' | 'UPDATED' | 'FAILED' | string;
+  lastError?: string;
+  lastVersion?: string;
+  lastJobId?: string;
 }
 
 

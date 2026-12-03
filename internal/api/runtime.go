@@ -139,7 +139,7 @@ func NewRuntimeHandlerWithUI(store repo.RuntimeBackend, fallback http.Handler, u
 	registerLocalHandlers(mux, store, ui, admin, actor, issuer)
 	registerFindingWorkHandlers(mux, store, ui, actor, accounts...)
 	registerFindingRetestHandlers(mux, store, ui, actor)
-	registerRuleHandlers(mux, store, ui, actor)
+	registerRuleHandlers(mux, store, ui, admin, actor)
 	mux.HandleFunc("GET /api/v1/tasks", ui(false, func(w http.ResponseWriter, r *http.Request) {
 		if query, paged, ok := parseTaskListQuery(r); paged {
 			if !ok {

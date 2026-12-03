@@ -2260,7 +2260,7 @@ paths:
   "/api/v1/tasks/{id}/export":
     get:
       summary: Download a stable task result projection
-      description: 'Downloads JSON or CSV task metadata and stable finding fields. Evidence, credentials, raw requests/responses and engine output are excluded.'
+      description: 'Downloads JSON, CSV, or CycloneDX 1.5 SBOM task metadata and stable finding fields. Evidence, credentials, raw requests/responses and engine output are excluded.'
       responses:
         '200':
           description: Task result download
@@ -2269,6 +2269,7 @@ paths:
               schema:
                 "$ref": "#/components/schemas/TaskResultExport"
             text/csv: {}
+            application/vnd.cyclonedx+json: {}
         '400':
           description: Invalid format
         '401':
@@ -2859,6 +2860,71 @@ paths:
                       items: {"$ref": "#/components/schemas/ScheduleRun"}
         '400': {description: Invalid pagination}
         '401': {description: Unauthenticated}
+  "/api/v1/rule-update-policy":
+    get:
+      summary: Read automatic rule update policy and latest sync status
+      responses:
+        '200':
+          description: Rule update policy
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RuleUpdatePolicy"
+      security:
+      - sessionCookie: []
+    put:
+      summary: Update automatic rule update schedule and HTTPS feed URL (administrator only)
+      responses:
+        '200':
+          description: Saved rule update policy
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RuleUpdatePolicy"
+        '400': {description: Invalid rule update policy}
+        '403': {description: Administrator role required}
+      security:
+      - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RuleUpdatePolicy"
+      parameters:
+      - in: header
+        name: X-Requested-With
+        required: true
+        schema:
+          type: string
+          enum:
+          - XMLHttpRequest
+  "/api/v1/rule-update-policy/check":
+    post:
+      summary: Queue an immediate rule feed check job on the Updater
+      responses:
+        '202':
+          description: Queued check job and updated policy status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job: {"$ref": "#/components/schemas/RuleJob"}
+                  policy: {"$ref": "#/components/schemas/RuleUpdatePolicy"}
+                required: [job, policy]
+        '400': {description: Feed URL not configured}
+        '409': {description: Rule check already pending or running}
+      security:
+      - sessionCookie: []
+      parameters:
+      - in: header
+        name: X-Requested-With
+        required: true
+        schema:
+          type: string
+          enum:
+          - XMLHttpRequest
   "/api/v1/rules/import":
     post:
       summary: Queue a local ZIP import (up to 256 MiB)
@@ -3471,7 +3537,7 @@ paths:
         - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
         - {in: query, name: q, schema: {type: string, maxLength: 160}, description: "Search report name, creator or snapshot ID"}
         - {in: query, name: status, schema: {type: string, enum: [QUEUED, GENERATING, READY, FAILED, ALL]}}
-        - {in: query, name: format, schema: {type: string, enum: [html, xlsx, docx, csv, json, pdf, ALL]}}
+        - {in: query, name: format, schema: {type: string, enum: [html, xlsx, docx, csv, json, pdf, sbom, ALL]}}
         - {in: query, name: sort, schema: {type: string, enum: [created_at, -created_at, name, -name, status, -status, format, -format]}}
       responses:
         "200":
@@ -3526,7 +3592,7 @@ paths:
               type: object
               required: [format]
               properties:
-                format: {type: string, enum: [html, xlsx, docx, csv, json, pdf]}
+                format: {type: string, enum: [html, xlsx, docx, csv, json, pdf, sbom]}
       responses:
         "202":
           description: "Queued format export using the original frozen snapshot"
@@ -5543,6 +5609,7 @@ components:
           - IMPORT
           - FETCH
           - ACTIVATE
+          - CHECK_FEED
         status:
           type: string
           enum:
@@ -5564,9 +5631,25 @@ components:
           type: string
         rollback:
           type: boolean
+        autoActivate:
+          type: boolean
         nodeId:
           type: string
       required: []
+    RuleUpdatePolicy:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        feedUrl: {type: string}
+        intervalHours: {type: integer, minimum: 1, maximum: 720}
+        autoActivate: {type: boolean}
+        lastCheckedAt: {type: string}
+        nextCheckAt: {type: string}
+        lastStatus: {type: string}
+        lastError: {type: string}
+        lastVersion: {type: string}
+        lastJobId: {type: string}
+      required: [enabled, feedUrl, intervalHours, autoActivate]
     RuleJobPage:
       type: object
       required: [items, total, page, pageSize]
@@ -5967,7 +6050,7 @@ components:
       required: ["format", "scope"]
       properties:
         templateId: {"type": "string"}
-        format: {"type": "string", "enum": ["html", "xlsx", "docx", "csv", "json", "pdf"]}
+        format: {"type": "string", "enum": ["html", "xlsx", "docx", "csv", "json", "pdf", "sbom"]}
         scope: {"$ref": "#/components/schemas/ReportScope"}
     ReportTemplate:
       type: object

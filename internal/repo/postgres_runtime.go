@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"scanner-platform/internal/assets"
@@ -26,16 +27,16 @@ import (
 
 // PostgresRuntimeStore is the Server runtime backed by the normalized
 // PostgreSQL queue, task projection, finding projection and report stores.
-// Optional legacy administrative surfaces are deliberately inherited from an
-// explicit capability backend until their PostgreSQL tables are implemented;
-// no request falls back to SQLite.
+// All RuntimeBackend methods are implemented directly with compile-time
+// verification; no request falls back to SQLite.
 type PostgresRuntimeStore struct {
-	RuntimeBackend
-	db         *sql.DB
-	queue      *PostgresTaskStore
-	projection *PostgresTaskProjection
-	finding    *PostgresFindingStore
-	reports    *PostgresReportStore
+	db            *sql.DB
+	queue         *PostgresTaskStore
+	projection    *PostgresTaskProjection
+	finding       *PostgresFindingStore
+	reports       *PostgresReportStore
+	ruleCheckMu   sync.Mutex
+	nextRuleCheck time.Time
 }
 
 var _ RuntimeBackend = (*PostgresRuntimeStore)(nil)
@@ -61,12 +62,11 @@ func NewPostgresRuntime(db *sql.DB) (*PostgresRuntimeStore, error) {
 		return nil, err
 	}
 	return &PostgresRuntimeStore{
-		RuntimeBackend: unsupportedRuntimeBackend{},
-		db:             db,
-		queue:          queue,
-		projection:     projection,
-		finding:        finding,
-		reports:        reports,
+		db:         db,
+		queue:      queue,
+		projection: projection,
+		finding:    finding,
+		reports:    reports,
 	}, nil
 }
 
@@ -1246,6 +1246,9 @@ func (s *PostgresRuntimeStore) Tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if err := s.tickPostgresSchedules(ctx, now); err != nil {
+		return err
+	}
+	if err := s.tickPostgresRuleAutoUpdate(ctx, now); err != nil {
 		return err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT t.id,p.data FROM scan_tasks t

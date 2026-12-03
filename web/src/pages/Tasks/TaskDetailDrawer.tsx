@@ -23,7 +23,7 @@ export const TaskDetailDrawer: React.FC<{
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [exporting, setExporting] = useState<'json' | 'csv' | null>(null);
+  const [exporting, setExporting] = useState<'json' | 'csv' | 'sbom' | null>(null);
   const loadedId = useRef('');
   const onTaskChangeRef = useRef(onTaskChange);
   onTaskChangeRef.current = onTaskChange;
@@ -46,13 +46,14 @@ export const TaskDetailDrawer: React.FC<{
     const stopPolling = detailTerminal ? undefined : pollWhileVisible(load, pollIntervals.activeTask);
     return () => { controller.abort(); stopPolling?.(); };
   }, [task?.id, detailTerminal]);
-  const download = async (format: 'json' | 'csv') => {
+  const download = async (format: 'json' | 'csv' | 'sbom') => {
     if (!task) return;
     setExporting(format);
     try {
       const blob = await exportTask(task.id, format);
-      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `task-result.${format}`; document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
-      message.success(`任务结果已导出为 ${format.toUpperCase()}`);
+      const filename = format === 'sbom' ? 'task-sbom.cdx.json' : `task-result.${format}`;
+      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+      message.success(`任务结果已导出为 ${format === 'sbom' ? 'CycloneDX SBOM' : format.toUpperCase()}`);
     } catch (cause) { message.error(errorMessage(cause, '任务结果导出失败')); } finally { setExporting(null); }
   };
   return (

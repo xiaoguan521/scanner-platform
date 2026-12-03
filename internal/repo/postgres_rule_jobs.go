@@ -94,6 +94,10 @@ func (s *PostgresRuntimeStore) QueueRuleJob(ctx context.Context, job rules.Job, 
 		if !rules.ValidateVersion(job.Version) {
 			return job, ErrInvalidTask
 		}
+	case "CHECK_FEED":
+		if err := rules.ValidateFeedURL(job.URL); err != nil {
+			return job, ErrInvalidTask
+		}
 	default:
 		return job, ErrInvalidTask
 	}
@@ -220,6 +224,16 @@ func (s *PostgresRuntimeStore) ReportRuleJob(ctx context.Context, report rules.R
 			return err
 		}
 	}
+	if job.Kind == "CHECK_FEED" {
+		policy, pErr := readPostgresRuleUpdatePolicyTx(ctx, tx)
+		if pErr != nil {
+			return pErr
+		}
+		updated := applyRuleUpdateReport(policy, report, time.Now().UTC())
+		if err := writePostgresRuleUpdatePolicyTx(ctx, tx, updated); err != nil {
+			return err
+		}
+	}
 	if err := s.postgresAuditTx(ctx, tx, report.NodeID, "rule_job_"+job.Status, "rule_job", job.ID, job.Message); err != nil {
 		return err
 	}
@@ -323,4 +337,162 @@ func (s *PostgresRuntimeStore) ListRuleJobsPage(ctx context.Context, in RuleJobL
 		}
 	}
 	return RuleJobListPage{Items: items, Total: total, Page: query.Page, PageSize: pageSize}, nil
+}
+
+func readPostgresRuleUpdatePolicyTx(ctx context.Context, tx *sql.Tx) (rules.UpdatePolicy, error) {
+	var raw string
+	err := tx.QueryRowContext(ctx, "SELECT data FROM product_settings WHERE id=$1", ruleUpdatePolicyID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return decodeRuleUpdatePolicy("", false)
+	}
+	if err != nil {
+		return rules.DefaultUpdatePolicy(), fmt.Errorf("read postgres rule update policy: %w", err)
+	}
+	return decodeRuleUpdatePolicy(raw, true)
+}
+
+func writePostgresRuleUpdatePolicyTx(ctx context.Context, tx *sql.Tx, policy rules.UpdatePolicy) error {
+	data, err := json.Marshal(policy)
+	if err != nil {
+		return fmt.Errorf("encode postgres rule update policy: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO product_settings(id,data) VALUES($1,$2)
+		ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data`, ruleUpdatePolicyID, string(data)); err != nil {
+		return fmt.Errorf("save postgres rule update policy: %w", err)
+	}
+	return nil
+}
+
+func (s *PostgresRuntimeStore) GetRuleUpdatePolicy(ctx context.Context) (rules.UpdatePolicy, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, "SELECT data FROM product_settings WHERE id=$1", ruleUpdatePolicyID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return decodeRuleUpdatePolicy("", false)
+	}
+	if err != nil {
+		return rules.DefaultUpdatePolicy(), fmt.Errorf("get postgres rule update policy: %w", err)
+	}
+	return decodeRuleUpdatePolicy(raw, true)
+}
+
+func (s *PostgresRuntimeStore) SaveRuleUpdatePolicy(ctx context.Context, input rules.UpdatePolicy, actor string) (rules.UpdatePolicy, error) {
+	if strings.TrimSpace(actor) == "" {
+		return rules.UpdatePolicy{}, ErrInvalidTask
+	}
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return rules.UpdatePolicy{}, fmt.Errorf("begin postgres rule update policy: %w", err)
+	}
+	defer tx.Rollback()
+	existing, err := readPostgresRuleUpdatePolicyTx(ctx, tx)
+	if err != nil {
+		return rules.UpdatePolicy{}, err
+	}
+	merged, err := mergeSavedRuleUpdatePolicy(existing, input, now)
+	if err != nil {
+		return rules.UpdatePolicy{}, err
+	}
+	if err := writePostgresRuleUpdatePolicyTx(ctx, tx, merged); err != nil {
+		return rules.UpdatePolicy{}, err
+	}
+	if err := s.postgresAuditTx(ctx, tx, actor, "update_rule_auto_policy", "settings", ruleUpdatePolicyID, ""); err != nil {
+		return rules.UpdatePolicy{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return rules.UpdatePolicy{}, fmt.Errorf("commit postgres rule update policy: %w", err)
+	}
+	return merged, nil
+}
+
+func (s *PostgresRuntimeStore) TriggerRuleAutoUpdate(ctx context.Context, actor string) (rules.Job, rules.UpdatePolicy, error) {
+	return s.queuePostgresFeedCheck(ctx, actor, time.Now().UTC(), false)
+}
+
+func (s *PostgresRuntimeStore) queuePostgresFeedCheck(ctx context.Context, actor string, now time.Time, scheduled bool) (rules.Job, rules.UpdatePolicy, error) {
+	if strings.TrimSpace(actor) == "" {
+		return rules.Job{}, rules.UpdatePolicy{}, ErrInvalidTask
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return rules.Job{}, rules.UpdatePolicy{}, fmt.Errorf("begin postgres feed check: %w", err)
+	}
+	defer tx.Rollback()
+	policy, err := readPostgresRuleUpdatePolicyTx(ctx, tx)
+	if err != nil {
+		return rules.Job{}, rules.UpdatePolicy{}, err
+	}
+	if strings.TrimSpace(policy.FeedURL) == "" {
+		return rules.Job{}, policy, fmt.Errorf("%w: 请先配置 HTTPS 规则更新源", ErrInvalidTask)
+	}
+	if scheduled && !ruleUpdateDue(policy, now) {
+		return rules.Job{}, policy, nil
+	}
+	var activeFeed int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM rule_jobs WHERE status IN ('PENDING','RUNNING') AND COALESCE(data::jsonb->>'kind','')='CHECK_FEED'").Scan(&activeFeed); err != nil {
+		return rules.Job{}, policy, fmt.Errorf("count postgres active feed jobs: %w", err)
+	}
+	if activeFeed > 0 {
+		if scheduled {
+			return rules.Job{}, policy, nil
+		}
+		return rules.Job{}, policy, ErrTaskConflict
+	}
+	var pending int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM rule_jobs WHERE status IN ('PENDING','RUNNING')").Scan(&pending); err != nil {
+		return rules.Job{}, policy, fmt.Errorf("count postgres rule jobs: %w", err)
+	}
+	if pending >= 10 {
+		return rules.Job{}, policy, ErrTaskConflict
+	}
+	job := rules.Job{
+		ID:           "rules-" + randomLocalID(),
+		Kind:         "CHECK_FEED",
+		Status:       "PENDING",
+		URL:          policy.FeedURL,
+		AutoActivate: policy.AutoActivate,
+		CreatedAt:    now.UTC().Format(time.RFC3339Nano),
+	}
+	data, err := json.Marshal(job)
+	if err != nil {
+		return rules.Job{}, policy, fmt.Errorf("encode postgres feed check job: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO rule_jobs(id,status,data,bundle,created_at) VALUES ($1,$2,$3,NULL,$4)`, job.ID, job.Status, string(data), job.CreatedAt); err != nil {
+		return rules.Job{}, policy, fmt.Errorf("insert postgres feed check job: %w", err)
+	}
+	updatedPolicy := applyRuleUpdateTrigger(policy, job.ID, now)
+	if err := writePostgresRuleUpdatePolicyTx(ctx, tx, updatedPolicy); err != nil {
+		return rules.Job{}, policy, err
+	}
+	action := "trigger_rule_auto_update"
+	if scheduled {
+		action = "schedule_rule_auto_update"
+	}
+	if err := s.postgresAuditTx(ctx, tx, actor, action, "rule_job", job.ID, ""); err != nil {
+		return rules.Job{}, policy, err
+	}
+	if err := tx.Commit(); err != nil {
+		return rules.Job{}, policy, fmt.Errorf("commit postgres feed check: %w", err)
+	}
+	return job, updatedPolicy, nil
+}
+
+func (s *PostgresRuntimeStore) tickPostgresRuleAutoUpdate(ctx context.Context, now time.Time) error {
+	s.ruleCheckMu.Lock()
+	if now.Before(s.nextRuleCheck) {
+		s.ruleCheckMu.Unlock()
+		return nil
+	}
+	s.nextRuleCheck = now.Add(30 * time.Second)
+	s.ruleCheckMu.Unlock()
+
+	policy, err := s.GetRuleUpdatePolicy(ctx)
+	if err != nil || !ruleUpdateDue(policy, now) {
+		return err
+	}
+	_, _, err = s.queuePostgresFeedCheck(ctx, "system-scheduler", now, true)
+	if errors.Is(err, ErrTaskConflict) {
+		return nil
+	}
+	return err
 }

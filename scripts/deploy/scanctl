@@ -22,6 +22,7 @@ usage() {
 用法：scanctl <命令>
 
   status                    服务、网页、引擎和规则状态
+  preflight                 一键检查安装目录权限、令牌、漏洞库与服务健康状态
   logs [-f] [行数]          三个服务的日志（-f 持续跟踪）
   start | stop | restart    启动 / 停止 / 重启全部服务
   update-data <路径>        更新漏洞库：vulnerability-data 目录、.zip 或 .tar.gz
@@ -241,10 +242,50 @@ cmd_tunnel() {
   say "然后在浏览器打开 http://127.0.0.1:${port}/"
 }
 
+cmd_preflight() {
+  local ok=1 mode
+  say "部署预检：$PREFIX"
+  [[ -d "$PREFIX" ]] || die "安装目录不存在：$PREFIX"
+  for bin in sec-server sec-worker sec-updater; do
+    if [[ -x "$PREFIX/$bin" ]]; then say "  [OK] 二进制 $bin"; else say "  [FAIL] 缺少可执行文件 $bin"; ok=0; fi
+  done
+  if [[ -d "$PREFIX/secrets" ]]; then
+    mode="$(stat -c '%a' "$PREFIX/secrets" 2>/dev/null || stat -f '%Lp' "$PREFIX/secrets" 2>/dev/null || echo '')"
+    if [[ "$mode" == "700" ]]; then say "  [OK] secrets 目录权限 $mode"; else say "  [WARN] secrets 目录权限应为 700（当前 $mode）"; ok=0; fi
+    for tok in node-tokens worker.token updater.token; do
+      if [[ -f "$PREFIX/secrets/$tok" && ! -L "$PREFIX/secrets/$tok" ]]; then
+        mode="$(stat -c '%a' "$PREFIX/secrets/$tok" 2>/dev/null || stat -f '%Lp' "$PREFIX/secrets/$tok" 2>/dev/null || echo '')"
+        if [[ "$mode" == "600" ]]; then say "  [OK] $tok 权限 $mode"; else say "  [FAIL] $tok 权限应为 600（当前 $mode）"; ok=0; fi
+      else
+        say "  [FAIL] 缺少令牌文件 secrets/$tok"; ok=0
+      fi
+    done
+  else
+    say "  [FAIL] 缺少 secrets 目录"; ok=0
+  fi
+  if [[ -f "$PREFIX/vuln-data/CURRENT" ]]; then
+    say "  [OK] 当前规则版本：$(tr -d '[:space:]' < "$PREFIX/vuln-data/CURRENT")"
+  else
+    say "  [WARN] 尚未激活规则包（vuln-data/CURRENT 缺失）"
+  fi
+  if ls "$PREFIX/config/trusted-rule-keys/"*.pem >/dev/null 2>&1; then
+    say "  [OK] 已配置规则包签名信任公钥"
+  else
+    say "  [WARN] 未配置规则签名公钥（建议通过 scanctl add-rule-key 添加）"
+  fi
+  if curl --noproxy '*' --silent --fail --max-time 3 "http://$(listen)/readyz" >/dev/null 2>&1; then
+    say "  [OK] Server /readyz 正常（http://$(listen)/）"
+  else
+    say "  [WARN] Server /readyz 当前未就绪"
+  fi
+  if [[ $ok -eq 1 ]]; then say "预检结果：通过"; else die "预检失败，请按上述 [FAIL] 项修正"; fi
+}
+
 command="${1:-}"
 shift || true
 case "$command" in
   status) cmd_status ;;
+  preflight) cmd_preflight ;;
   logs) cmd_logs "$@" ;;
   start) cmd_start ;;
   stop) cmd_stop ;;

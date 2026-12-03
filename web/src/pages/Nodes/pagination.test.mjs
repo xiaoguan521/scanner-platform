@@ -34,4 +34,7 @@ assert.match(page, /aria-label="自定义规则搜索"/);
 assert.match(page, /total:nodeTotal/);
 assert.match(page, /total:ruleTotal/);
 assert.match(page, /loading=\{systemLoading\}/);
+assert.match(page, /规则更新看板/);
+assert.match(page, /配置自动更新/);
+assert.match(page, /apiClient\.ruleUpdatePolicy/);
 console.log('system catalog pagination source contracts passed');

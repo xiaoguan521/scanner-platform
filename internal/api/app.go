@@ -18,9 +18,66 @@ import (
 
 const sessionCookie = "scanner_session"
 
+const (
+	loginLimiterWindow   = time.Minute
+	loginLimiterMaxHosts = 4096
+)
+
 type loginLimiter struct {
-	mu       sync.Mutex
-	failures map[string][]time.Time
+	mu        sync.Mutex
+	failures  map[string][]time.Time
+	now       func() time.Time
+	maxHosts  int
+	lastPrune time.Time
+}
+
+func (l *loginLimiter) currentTime() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+func (l *loginLimiter) capacity() int {
+	if l.maxHosts > 0 {
+		return l.maxHosts
+	}
+	return loginLimiterMaxHosts
+}
+
+func (l *loginLimiter) pruneLocked(cutoff time.Time) {
+	for host, stamps := range l.failures {
+		recent := stamps[:0]
+		for _, t := range stamps {
+			if t.After(cutoff) {
+				recent = append(recent, t)
+			}
+		}
+		if len(recent) == 0 {
+			delete(l.failures, host)
+		} else {
+			l.failures[host] = recent
+		}
+	}
+}
+
+func (l *loginLimiter) evictOldestLocked() {
+	var oldestHost string
+	var oldestTime time.Time
+	for host, stamps := range l.failures {
+		if len(stamps) == 0 {
+			delete(l.failures, host)
+			return
+		}
+		last := stamps[len(stamps)-1]
+		if oldestHost == "" || last.Before(oldestTime) {
+			oldestHost = host
+			oldestTime = last
+		}
+	}
+	if oldestHost != "" {
+		delete(l.failures, oldestHost)
+	}
 }
 
 func (l *loginLimiter) allow(addr string) bool {
@@ -33,12 +90,20 @@ func (l *loginLimiter) allow(addr string) bool {
 	if l.failures == nil {
 		l.failures = map[string][]time.Time{}
 	}
-	cutoff := time.Now().Add(-time.Minute)
-	recent := l.failures[host][:0]
-	for _, t := range l.failures[host] {
+	cutoff := l.currentTime().Add(-loginLimiterWindow)
+	stamps, ok := l.failures[host]
+	if !ok {
+		return true
+	}
+	recent := stamps[:0]
+	for _, t := range stamps {
 		if t.After(cutoff) {
 			recent = append(recent, t)
 		}
+	}
+	if len(recent) == 0 {
+		delete(l.failures, host)
+		return true
 	}
 	l.failures[host] = recent
 	return len(recent) < 5
@@ -50,7 +115,25 @@ func (l *loginLimiter) failed(addr string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.failures[host] = append(l.failures[host], time.Now())
+	if l.failures == nil {
+		l.failures = map[string][]time.Time{}
+	}
+	now := l.currentTime()
+	cutoff := now.Add(-loginLimiterWindow)
+	if !l.lastPrune.IsZero() && now.Sub(l.lastPrune) >= loginLimiterWindow {
+		l.pruneLocked(cutoff)
+		l.lastPrune = now
+	} else if l.lastPrune.IsZero() {
+		l.lastPrune = now
+	}
+	if _, exists := l.failures[host]; !exists && len(l.failures) >= l.capacity() {
+		l.pruneLocked(cutoff)
+		l.lastPrune = now
+		for len(l.failures) >= l.capacity() {
+			l.evictOldestLocked()
+		}
+	}
+	l.failures[host] = append(l.failures[host], now)
 }
 func (l *loginLimiter) success(addr string) {
 	host, _, err := net.SplitHostPort(addr)

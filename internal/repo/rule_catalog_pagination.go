@@ -55,7 +55,7 @@ func NormalizeRuleJobListQuery(in RuleJobListQuery) (RuleJobListQuery, error) {
 	if in.Status != "" && !oneOf(in.Status, "PENDING", "RUNNING", "COMPLETED", "FAILED") {
 		return RuleJobListQuery{}, ErrInvalidRuleJobListQuery
 	}
-	if in.Kind != "" && !oneOf(in.Kind, "IMPORT", "FETCH", "ACTIVATE") {
+	if in.Kind != "" && !oneOf(in.Kind, "IMPORT", "FETCH", "ACTIVATE", "CHECK_FEED") {
 		return RuleJobListQuery{}, ErrInvalidRuleJobListQuery
 	}
 	in.Page, in.PageSize, in.Sort = page, pageSize, sort

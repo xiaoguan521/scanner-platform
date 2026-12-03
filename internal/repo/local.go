@@ -950,6 +950,9 @@ func (s *RuntimeStore) Tick(ctx context.Context, now time.Time) error {
 	if err := s.expireRuntimeLeases(ctx, now); err != nil {
 		return err
 	}
+	if err := s.tickRuleAutoUpdate(ctx, now); err != nil {
+		return err
+	}
 	schedules, err := s.ListSchedules(ctx)
 	if err != nil {
 		return err

@@ -6,7 +6,7 @@ import { FindingStatusTag, SeverityTag, findingStatusMeta } from '../../componen
 import { addFindingNote, assignFinding, createFindingRetest, fetchFindingAssignees, fetchFindingAssignments, fetchFindingEvents, fetchFindingNotes, fetchFindingRetests } from '../../api/runtime';
 import { errorMessage } from '../../api/client';
 import { pollWhileVisible } from '../../api/polling';
-import { confidenceLabels, methodLabels, riskLabels } from './presentation';
+import { complianceControls, confidenceLabels, engineLabels, methodLabels, riskLabels, runtimeCorrelationNote } from './presentation';
 import { detailIdentifiers, detailList, detailText } from './drawer';
 import { acceptanceInput, canAcceptRisk } from './disposition';
 import { findingNoteInput } from './work';
@@ -123,7 +123,15 @@ export const FindingDrawer: React.FC<{
               {selectedFinding.synthetic == null ? '模拟标记：未提供' : selectedFinding.synthetic ? '模拟结果' : '非模拟结果'}
             </Tag>
             {selectedFinding.contentLanguage && !['zh-CN', 'zh'].includes(selectedFinding.contentLanguage) && <Tag color="orange">内容为原文，待中文化</Tag>}
+            {complianceControls(selectedFinding.identifiers).map(ctrl => (
+              <Tag key={`${ctrl.framework}:${ctrl.id}`} color={ctrl.framework === 'MLPS2.0' ? 'purple' : 'cyan'}>
+                {ctrl.label} · {ctrl.id}
+              </Tag>
+            ))}
           </Space>
+          {runtimeCorrelationNote(selectedFinding.evidence) && (
+            <Alert type="info" showIcon message={runtimeCorrelationNote(selectedFinding.evidence)} />
+          )}
           {selectedFinding.detectMethod === 'version' && <Alert type="warning" showIcon message="该结果基于组件版本推断，建议登录主机核查补丁或使用主机本地扫描。" />}
           <Tabs
             activeKey={activeTab}
@@ -141,7 +149,7 @@ export const FindingDrawer: React.FC<{
                         { label: '端口', children: detailText(selectedFinding.port) },
                         { label: '业务组', children: detailText(selectedFinding.businessGroup) },
                         { label: '负责人', children: detailText(selectedFinding.owner) },
-                        { label: '引擎', children: detailText(selectedFinding.engine) },
+                        { label: '引擎', children: detailText(selectedFinding.engine && (engineLabels[selectedFinding.engine] ?? selectedFinding.engine)) },
                         { label: '模板 / CVE', children: detailText(selectedFinding.templateOrCve) },
                         { label: '检测方式', children: detailText(selectedFinding.detectMethod && methodLabels[selectedFinding.detectMethod]) },
                         { label: '置信度', children: detailText(selectedFinding.confidence && confidenceLabels[selectedFinding.confidence]) },

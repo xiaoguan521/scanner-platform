@@ -78,3 +78,25 @@ func TestBuildFromDebianPackagesEmpty(t *testing.T) {
 		t.Fatalf("blank query must return nil, got %+v", got)
 	}
 }
+
+func TestBuildFromObservationsDeterministic(t *testing.T) {
+	ts := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	obs := []ObservedComponent{
+		{Type: "library", Name: "openssl", Version: "3.0.11", Ecosystem: "generic", Asset: "192.0.2.10"},
+		{Type: "library", Name: "openssl", Version: "3.0.11", Ecosystem: "generic", Asset: "192.0.2.10"}, // duplicate
+		{Type: "application", Name: "nginx", Version: "1.24.0", Asset: "192.0.2.10"},
+	}
+	containers := []inventory.RuntimeService{
+		{Manager: "container", Runtime: "docker", Name: "web", Image: "nginx:1.24", State: "running"},
+	}
+	doc := BuildFromObservations("192.0.2.10", obs, containers, ts)
+	if doc.BOMFormat != BOMFormat || doc.SpecVersion != SpecVersion {
+		t.Fatalf("unexpected header: %+v", doc)
+	}
+	if len(doc.Components) != 3 {
+		t.Fatalf("expected 3 deduplicated components, got %d: %+v", len(doc.Components), doc.Components)
+	}
+	if doc.Components[0].Type != "application" || doc.Components[0].Name != "nginx" {
+		t.Fatalf("expected deterministic sort with application first, got %+v", doc.Components)
+	}
+}

@@ -62,7 +62,13 @@ func startScopeProxy(ctx context.Context, targets []string) (*scopeProxy, error)
 		return nil, err
 	}
 	p.listener = listener
-	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	p.server = &http.Server{
+		Handler:           p,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
 	go func() { _ = p.server.Serve(listener) }()
 	return p, nil
 }
