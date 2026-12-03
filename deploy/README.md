@@ -116,7 +116,22 @@ POSTGRES_DSN_FILE=/path/to/owner-only.dsn make dev-postgres
 
 ## 4. 生产镜像和 Compose
 
-生产 Compose 不在运行时构建镜像，也不接受可变标签。先构建并推送三个 digest 固定的镜像：
+生产 Compose 不在运行时构建镜像，也不接受可变标签。推荐直接使用 GitHub Actions 工作流 **`Build & Push Docker Images`**（`.github/workflows/build-docker.yml`）：
+
+1. 在 GitHub Actions 中手动触发 `Build & Push Docker Images`（或推送 `v*` tag），工作流会自动并行构建多架构（`linux/amd64` + `linux/arm64`）的 `server`、`worker`、`updater` 三个镜像并推送到 `ghcr.io`。
+2. 工作流结束后，直接下载产物 `docker-production-env` 中的 `production.env`（或从 Job Summary 复制），放到服务器项目根目录并设置 `chmod 600 production.env`。
+3. 在仅安装 Docker 的 Linux 服务器上执行**单条命令**完成证书/令牌自动初始化、安全门禁校验、数据库迁移、管理员创建与全栈启动：
+
+```bash
+# 若 GHCR 镜像为私有，先登录（公开镜像可跳过）
+# echo "$GHCR_PAT" | docker login ghcr.io -u <github-user> --password-stdin
+
+./scripts/deploy/docker-quickstart.sh --init-admin admin
+```
+
+> `docker-quickstart.sh` 会在 `deploy/secrets/` 为空时自动调用 `init-production.sh`（若服务器未安装 Go，自动调用 `SCANNER_SERVER_IMAGE` 内置的 `sec-node-provision` 生成 CA、mTLS 证书、节点令牌、随机 PostgreSQL 密码与规则签名密钥对，全程 `0700`/`0600` 权限且不打印任何密钥），随后调用 `compose-up.sh` 启动服务。
+
+如需手工构建镜像（不走 GitHub Actions），也可使用 BuildKit 构建并推送三个 digest 固定的镜像：
 
 ```bash
 docker buildx build --platform linux/amd64 --target server \

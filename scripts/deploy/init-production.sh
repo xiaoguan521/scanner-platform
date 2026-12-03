@@ -9,6 +9,7 @@ CA_DIR="${ROOT_DIR}/deploy/.ca"
 MATERIALS_DIR="${ROOT_DIR}/deploy/.node-materials"
 ENV_FILE="${ROOT_DIR}/production.env"
 PROVISION_BIN="${ROOT_DIR}/dist/sec-node-provision"
+PROVISION_IMAGE=""
 SERVER_IP="172.30.1.10"
 SERVER_PORT="8443"
 WORKER_ID="worker-node-1"
@@ -28,6 +29,7 @@ usage() {
   --materials-dir <目录>      完整节点材料目录（默认 deploy/.node-materials）
   --env-file <文件>           生产环境变量文件（默认 production.env）
   --provision-bin <文件>      sec-node-provision 路径（默认 dist/sec-node-provision）
+  --provision-image <镜像>    无本机二进制/Go 时使用该 server 镜像中的 sec-node-provision（默认读取 env 文件中的 SCANNER_SERVER_IMAGE）
   --server-ip <IP>            Server 节点监听器数字 IP（默认 172.30.1.10）
   --server-port <端口>        Server 节点监听器端口（默认 8443）
   --worker-id <ID>            Worker 节点 ID（默认 worker-node-1）
@@ -50,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --materials-dir) MATERIALS_DIR="${2:-}"; shift 2 ;;
     --env-file) ENV_FILE="${2:-}"; shift 2 ;;
     --provision-bin) PROVISION_BIN="${2:-}"; shift 2 ;;
+    --provision-image) PROVISION_IMAGE="${2:-}"; shift 2 ;;
     --server-ip) SERVER_IP="${2:-}"; shift 2 ;;
     --server-port) SERVER_PORT="${2:-}"; shift 2 ;;
     --worker-id) WORKER_ID="${2:-}"; shift 2 ;;
@@ -68,10 +71,22 @@ for cmd in openssl python3; do
   command -v "$cmd" >/dev/null || die "缺少命令 $cmd"
 done
 
+USE_DOCKER_PROVISION=0
 if [[ ! -x "$PROVISION_BIN" ]]; then
-  command -v go >/dev/null || die "找不到 $PROVISION_BIN 且本机未安装 go"
-  mkdir -p "$(dirname "$PROVISION_BIN")"
-  (cd "$ROOT_DIR" && go build -o "$PROVISION_BIN" ./cmd/node-provision)
+  if [[ -z "$PROVISION_IMAGE" && -f "$ENV_FILE" ]]; then
+    env_server_image="$(grep -E '^SCANNER_SERVER_IMAGE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"\r' || true)"
+    if [[ -n "$env_server_image" ]] && ! printf '%s' "$env_server_image" | grep -qE '@sha256:(REPLACE_WITH_|0{64})'; then
+      PROVISION_IMAGE="$env_server_image"
+    fi
+  fi
+  if [[ -n "$PROVISION_IMAGE" ]] && command -v docker >/dev/null 2>&1; then
+    USE_DOCKER_PROVISION=1
+  elif command -v go >/dev/null 2>&1; then
+    mkdir -p "$(dirname "$PROVISION_BIN")"
+    (cd "$ROOT_DIR" && go build -o "$PROVISION_BIN" ./cmd/node-provision)
+  else
+    die "找不到 $PROVISION_BIN，且未检测到可用的 Docker 镜像（--provision-image / production.env）或 Go 工具链"
+  fi
 fi
 
 if [[ -z "$RULE_PUBLIC_KEY" && -f "$ROOT_DIR/bundle-public-key.pem" ]]; then
@@ -133,7 +148,32 @@ if [[ -e "$MATERIALS_DIR" ]]; then
   fi
 fi
 
-provision_json="$("$PROVISION_BIN" "${provision_args[@]}")"
+if [[ $USE_DOCKER_PROVISION -eq 1 ]]; then
+  ca_parent="$(cd "$(dirname "$CA_DIR")" && pwd)"
+  mat_parent="$(cd "$(dirname "$MATERIALS_DIR")" && pwd)"
+  ca_abs="${ca_parent}/$(basename "$CA_DIR")"
+  mat_abs="${mat_parent}/$(basename "$MATERIALS_DIR")"
+  docker_provision_args=(
+    --output-dir "$mat_abs"
+    --ca-dir "$ca_abs"
+    --server-ip "$SERVER_IP"
+    --server-port "$SERVER_PORT"
+    --node "$WORKER_ID=worker"
+    --node "$UPDATER_ID=updater"
+    --valid-for "$VALID_FOR"
+    --ca-valid-for "$CA_VALID_FOR"
+  )
+  if [[ ! -f "$CA_DIR/ca-key.pem" || $FORCE -eq 1 ]]; then
+    docker_provision_args+=(--generate-ca)
+  fi
+  docker_mounts=(-v "${mat_parent}:${mat_parent}")
+  if [[ "$ca_parent" != "$mat_parent" ]]; then
+    docker_mounts+=(-v "${ca_parent}:${ca_parent}")
+  fi
+  provision_json="$(docker run --rm --user "$(id -u):$(id -g)" "${docker_mounts[@]}" --entrypoint /opt/sec/bin/sec-node-provision "$PROVISION_IMAGE" "${docker_provision_args[@]}")"
+else
+  provision_json="$("$PROVISION_BIN" "${provision_args[@]}")"
+fi
 
 python3 - "$provision_json" "$SECRETS_DIR" "$WORKER_ID" "$UPDATER_ID" <<'PY'
 import json

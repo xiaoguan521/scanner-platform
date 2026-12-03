@@ -33,6 +33,23 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("include_zap=true", self.package_doc)
         self.assertIn("Java 17", self.package_doc)
 
+    def test_docker_workflow_builds_all_three_targets_and_verifies_compose_gate(self):
+        docker_wf = (ROOT / ".github/workflows/build-docker.yml").read_text(
+            encoding="utf-8"
+        )
+        for token in (
+            "uses: ./.github/workflows/ci.yml",
+            "file: deploy/Dockerfile",
+            "- server",
+            "- worker",
+            "- updater",
+            "ghcr.io",
+            "scripts/verify_compose_security.py deploy/compose.production.yaml",
+            "docker-production-env",
+            "docker-quickstart.sh",
+        ):
+            self.assertIn(token, docker_wf)
+
 
 if __name__ == "__main__":
     unittest.main()

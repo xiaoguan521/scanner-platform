@@ -1,0 +1,223 @@
+name: Build & Push Docker Images
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Additional image tag (e.g. latest or v1.0.0); sha tag is always published'
+        required: false
+        default: 'latest'
+        type: string
+      platforms:
+        description: 'Target platforms for multi-arch build'
+        required: false
+        default: 'linux/amd64,linux/arm64'
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Required CI Checks
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build-and-push:
+    name: Build & Push (${{ matrix.target }})
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - server
+          - worker
+          - updater
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image metadata
+        id: meta
+        shell: bash
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+          TARGET: ${{ matrix.target }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA_SHORT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          owner_lc="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${owner_lc}/scanner-platform-${TARGET}"
+          sha_tag="sha-${SHA_SHORT:0:12}"
+          tags="${image}:${sha_tag}"
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            tags="${tags}"$'\n'"${image}:${REF_NAME}"$'\n'"${image}:latest"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            tags="${tags}"$'\n'"${image}:${INPUT_TAG}"
+          fi
+          {
+            echo "image=${image}"
+            echo "tags<<EOF"
+            printf '%s\n' "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push ${{ matrix.target }} image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha,scope=docker-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.target }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Record immutable image digest
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p digests
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > "digests/${TARGET}.txt"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ matrix.target }}
+          path: digests/${{ matrix.target }}.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-env:
+    name: Generate production.env & Verify Compose Gate
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download image digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Resolve pinned PostgreSQL digest and assemble production.env
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg_digest="$(docker buildx imagetools inspect postgres:16.4-alpine --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          test -n "$pg_digest"
+          server_ref="$(tr -d '\r\n' < digests/server.txt)"
+          worker_ref="$(tr -d '\r\n' < digests/worker.txt)"
+          updater_ref="$(tr -d '\r\n' < digests/updater.txt)"
+          mkdir -p dist_env
+          cat > dist_env/production.env <<EOF
+          # Generated by GitHub Actions (${GITHUB_SHA})
+          SCANNER_POSTGRES_IMAGE=postgres:16.4-alpine@${pg_digest}
+          SCANNER_SERVER_IMAGE=${server_ref}
+          SCANNER_WORKER_IMAGE=${worker_ref}
+          SCANNER_UPDATER_IMAGE=${updater_ref}
+          EOF
+
+      - name: Validate production Compose security contract with generated digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p deploy/secrets
+          chmod 700 deploy/secrets
+          for name in \
+            db_password postgres_dsn server_cert.pem server_key.pem \
+            node_client_ca.pem node_tokens worker.token worker-client-cert.pem \
+            worker-client-key.pem updater.token updater-client-cert.pem \
+            updater-client-key.pem bundle-signing-public-key.pem; do
+            printf 'ci-fixture\n' > "deploy/secrets/${name}"
+            chmod 600 "deploy/secrets/${name}"
+          done
+          set -a
+          . dist_env/production.env
+          set +a
+          python3 scripts/verify_compose_security.py deploy/compose.production.yaml
+          docker compose --env-file dist_env/production.env -f deploy/compose.production.yaml config --quiet
+          rm -rf deploy/secrets
+
+      - name: Upload ready-to-use production.env
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: docker-production-env
+          path: dist_env/production.env
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Print quick deploy instructions to Job Summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## Docker 镜像构建完成（不可变 @sha256 Digest）"
+            echo ""
+            echo '```env'
+            cat dist_env/production.env
+            echo '```'
+            echo ""
+            echo "### 最简部署步骤（目标 Linux 服务器仅需安装 Docker）"
+            echo ""
+            echo '```bash'
+            echo "# 1. 将上方内容保存为 production.env（或直接下载本 Workflow 的 docker-production-env 产物）"
+            echo "chmod 600 production.env"
+            echo ""
+            echo "# 2. 若仓库为私有，先登录 GHCR（公开镜像可跳过）"
+            echo "# echo \$GHCR_PAT | docker login ghcr.io -u <github-user> --password-stdin"
+            echo ""
+            echo "# 3. 一键自动生成 mTLS 证书/节点令牌/数据库密码、迁移数据库、创建管理员并启动全栈"
+            echo "./scripts/deploy/docker-quickstart.sh --init-admin admin"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

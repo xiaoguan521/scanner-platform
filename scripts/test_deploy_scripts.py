@@ -154,6 +154,46 @@ class DeployScriptsTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("占位", proc.stderr)
 
+    def test_docker_quickstart_rejects_missing_or_placeholder_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            missing = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT / "scripts" / "deploy" / "docker-quickstart.sh"),
+                    "--env-file",
+                    str(tmp_path / "missing.env"),
+                    "--check-only",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("找不到环境文件", missing.stderr)
+
+            env_file = tmp_path / "production.env"
+            env_file.write_text(
+                (ROOT / "deploy" / "production.env.example").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            placeholder = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT / "scripts" / "deploy" / "docker-quickstart.sh"),
+                    "--env-file",
+                    str(env_file),
+                    "--check-only",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(placeholder.returncode, 0)
+            self.assertIn("占位", placeholder.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

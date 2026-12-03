@@ -6,7 +6,7 @@ ifeq ($(GOOS),windows)
 EXE_EXT := .exe
 endif
 
-.PHONY: build portable test lint verify-flags verify-deploy init-prod deploy-prod test-lab test-fence-lab web-install web-dev web-build dev dev-postgres test-local test-browser engines engines-zap engines-java test-engines-local migrate-postgres
+.PHONY: build portable test lint verify-flags verify-deploy init-prod deploy-prod deploy-docker test-lab test-fence-lab web-install web-dev web-build dev dev-postgres test-local test-browser engines engines-zap engines-java test-engines-local migrate-postgres
 
 dev:
 	bash scripts/dev.sh
@@ -79,6 +79,9 @@ init-prod: build
 
 deploy-prod:
 	bash scripts/deploy/compose-up.sh
+
+deploy-docker:
+	bash scripts/deploy/docker-quickstart.sh
 
 engines-java:
 	mkdir -p dist
