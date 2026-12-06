@@ -52,7 +52,23 @@ RUN apt-get update && \
 # --entrypoint /opt/sec/bin/sec-node-provision) and the web dist it serves
 # via --ui-dir /opt/sec/web/dist. Worker-only packages (nftables for the
 # fence, util-linux setpriv) move to the worker target.
-FROM runtime-base AS server
+# Iter 2: server-only base. Measured 2026-12-06: the 112 MB server image
+# was 83 MB of Debian /usr (the bookworm-slim base alone is 78 MB) vs
+# 23 MB of Go binaries + 1.7 MB web dist. The server binaries are static
+# Go (CGO_ENABLED=0), never exec external tools, and the only OS services
+# they need are CA certificates (TLS) and tzdata (time.LoadLocation for
+# Asia/Shanghai etc. in scheduler/scope). Alpine 3.21 is 8 MB; with
+# ca-certificates + tzdata + the sec user it is ~10 MB. Worker/updater
+# stay on Debian: they need nftables/util-linux and the engines.
+FROM alpine:3.21 AS server-base
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -S -g 10001 sec && \
+    adduser -S -u 10001 -G sec -h /runtime -D sec && \
+    mkdir -p /runtime /runtime/worker /runtime/inputs /runtime/reports /vuln-data /opt/sec/bin /opt/sec/web && \
+    chown 10001:10001 /runtime /runtime/worker /runtime/inputs /runtime/reports /vuln-data /opt/sec/bin /opt/sec/web && \
+    chmod 0700 /runtime /runtime/worker /runtime/inputs /runtime/reports /vuln-data /opt/sec/bin /opt/sec/web
+
+FROM server-base AS server
 COPY --from=go-builder /out/sec-server /out/sec-node-provision /opt/sec/bin/
 COPY --from=web-builder /src/web/dist/ /opt/sec/web/dist/
 RUN chmod 0755 /opt/sec/bin/sec-server /opt/sec/bin/sec-node-provision
