@@ -55,9 +55,11 @@ RUN apt-get update && \
 # Iter 2: server-only base. Measured 2026-12-06: the 112 MB server image
 # was 83 MB of Debian /usr (the bookworm-slim base alone is 78 MB) vs
 # 23 MB of Go binaries + 1.7 MB web dist. The server binaries are static
-# Go (CGO_ENABLED=0), never exec external tools, and the only OS services
+# Go (CGO_ENABLED=0), and the only OS services
 # they need are CA certificates (TLS) and tzdata (time.LoadLocation for
-# Asia/Shanghai etc. in scheduler/scope). Alpine 3.21 is 8 MB; with
+# Asia/Shanghai etc. in scheduler/scope). (Correction, iter 3: the server
+# DOES exec one external tool, busybox ping, from
+# internal/assets/reachability.go.) Alpine 3.21 is 8 MB; with
 # ca-certificates + tzdata + the sec user it is ~10 MB. Worker/updater
 # stay on Debian: they need nftables/util-linux and the engines.
 FROM alpine:3.21 AS server-base
@@ -68,10 +70,28 @@ RUN apk add --no-cache ca-certificates tzdata && \
     chown 10001:10001 /runtime /runtime/worker /runtime/inputs /runtime/reports /vuln-data /opt/sec/bin /opt/sec/web && \
     chmod 0700 /runtime /runtime/worker /runtime/inputs /runtime/reports /vuln-data /opt/sec/bin /opt/sec/web
 
-FROM server-base AS server
-COPY --from=go-builder /out/sec-server /out/sec-node-provision /opt/sec/bin/
-COPY --from=web-builder /src/web/dist/ /opt/sec/web/dist/
-RUN chmod 0755 /opt/sec/bin/sec-server /opt/sec/bin/sec-node-provision
+# Iter 4: scratch server base. Measured 2026-12-06: the 35.2 MB Alpine
+# server image is ~8.5 MB of Alpine /usr+lib+bin+etc. The server's only
+# external exec is busybox ping (internal/assets/reachability.go); ssh is
+# worker/node-deploy only and sec-node-provision is pure Go (no exec).
+# The Go binaries are static (CGO_ENABLED=0). So scratch only needs:
+# busybox (+musl) for ping, the CA bundle for TLS, full zoneinfo (time
+# windows accept any IANA zone, so trimming zones is unsafe), passwd/group
+# for uid 10001, and the runtime dirs. The alpine server-base stage below
+# is now only a source stage that prepares those files.
+FROM scratch AS server
+COPY --from=server-base /bin /bin
+COPY --from=server-base /lib /lib
+COPY --from=server-base /etc/passwd /etc/passwd
+COPY --from=server-base /etc/group /etc/group
+COPY --from=server-base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=server-base /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=server-base --chown=10001:10001 /tmp /tmp
+COPY --from=server-base --chown=10001:10001 /runtime /runtime
+COPY --from=server-base --chown=10001:10001 /vuln-data /vuln-data
+COPY --from=go-builder --chmod=0755 --chown=10001:10001 /out/sec-server /out/sec-node-provision /opt/sec/bin/
+COPY --from=web-builder --chown=10001:10001 /src/web/dist/ /opt/sec/web/dist/
+ENV PATH=/bin
 USER 10001:10001
 ENTRYPOINT ["/opt/sec/bin/sec-server"]
 

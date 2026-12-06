@@ -2,3 +2,5 @@ iter	idea	score	delta	kept
 0	baseline	460.0	0	yes
 1	per-target-runtime-server-only-sec-server+provision+web	112.0	-348.0	yes
 2	alpine-server-base	35.2	-76.8	yes
+3	remove-apk-openssl-same-layer	35.1	-0.1	no
+4	scratch-server-base	28.1	-7.1	yes
