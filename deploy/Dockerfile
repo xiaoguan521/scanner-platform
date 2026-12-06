@@ -40,25 +40,39 @@ RUN python3 scripts/install_engines.py --engine core --platform linux --arch ${T
 FROM debian:bookworm-slim AS runtime-base
 ARG TARGETARCH
 RUN apt-get update && \
-    apt-get install --no-install-recommends --yes ca-certificates nftables util-linux && \
+    apt-get install --no-install-recommends --yes ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --system --gid 10001 sec && \
     useradd --system --uid 10001 --gid 10001 --home-dir /runtime --no-create-home sec && \
     install -d -o 10001 -g 10001 -m 0700 /runtime /runtime/worker /runtime/inputs /runtime/reports /vuln-data /opt/sec/bin /opt/sec/web
-COPY --from=go-builder /out/ /opt/sec/bin/
-COPY --from=engine-builder /opt/sec/bin/ /opt/sec/bin/
-COPY --from=web-builder /src/web/dist/ /opt/sec/web/dist/
-RUN chmod 0755 /opt/sec/bin/sec-* /opt/sec/bin/nuclei /opt/sec/bin/trivy
 
+# Iter 1: per-target runtime. The server never executes the scan engines or
+# the worker/updater binaries, so it only carries sec-server (its entrypoint),
+# sec-node-provision (deploy scripts run it from the server image via
+# --entrypoint /opt/sec/bin/sec-node-provision) and the web dist it serves
+# via --ui-dir /opt/sec/web/dist. Worker-only packages (nftables for the
+# fence, util-linux setpriv) move to the worker target.
 FROM runtime-base AS server
+COPY --from=go-builder /out/sec-server /out/sec-node-provision /opt/sec/bin/
+COPY --from=web-builder /src/web/dist/ /opt/sec/web/dist/
+RUN chmod 0755 /opt/sec/bin/sec-server /opt/sec/bin/sec-node-provision
 USER 10001:10001
 ENTRYPOINT ["/opt/sec/bin/sec-server"]
 
 FROM runtime-base AS worker
+RUN apt-get update && \
+    apt-get install --no-install-recommends --yes nftables util-linux && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=go-builder /out/sec-worker /out/sec-worker-supervisor /out/sec-fence-launcher /opt/sec/bin/
+COPY --from=engine-builder /opt/sec/bin/ /opt/sec/bin/
+RUN chmod 0755 /opt/sec/bin/sec-worker /opt/sec/bin/sec-worker-supervisor /opt/sec/bin/sec-fence-launcher /opt/sec/bin/nuclei /opt/sec/bin/trivy
 # The supervisor needs root only to create the one-shot namespace and cgroup;
 # the Worker drops to uid 10001 before starting an engine.
 ENTRYPOINT ["/opt/sec/bin/sec-worker-supervisor"]
 
 FROM runtime-base AS updater
+COPY --from=go-builder /out/sec-updater /opt/sec/bin/
+COPY --from=engine-builder /opt/sec/bin/ /opt/sec/bin/
+RUN chmod 0755 /opt/sec/bin/sec-updater /opt/sec/bin/nuclei /opt/sec/bin/trivy
 USER 10001:10001
 ENTRYPOINT ["/opt/sec/bin/sec-updater"]
